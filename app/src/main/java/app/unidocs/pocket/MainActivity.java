@@ -178,12 +178,17 @@ public final class MainActivity extends Activity {
             if("open".equals(action))send=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime);
             else send=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri);
             send.setClipData(ClipData.newRawUri(name,uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            handoff(Intent.createChooser(send,"open".equals(action)?"Open document":"Share a copy"),-1);
+            Intent chooser=Intent.createChooser(send,"open".equals(action)?"Open document":"Share a copy");
+            if("open".equals(action)){
+                chooser.putExtra(Intent.EXTRA_CHOSEN_COMPONENT_INTENT_SENDER,OpenHistoryReceiver.callback(this,id).getIntentSender());
+            }
+            handoff(chooser,-1);
         }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
     }
     public final class Bridge {
+        @JavascriptInterface public boolean setFavorite(long id,boolean favorite){return lib.setFavorite(id,favorite);}
         @JavascriptInterface public void saveSort(String value){
-            if(value!=null&&value.matches("(name|date|size|type)-(asc|desc)"))
+            if("activity-desc".equals(value)||(value!=null&&value.matches("(name|date|size|type)-(asc|desc)")))
                 getSharedPreferences("ui",0).edit().putString("documentSort",value).apply();
         }
         @JavascriptInterface public String state(){try{return lib.snapshot().toString();}catch(Exception e){throw new IllegalStateException(e);}}

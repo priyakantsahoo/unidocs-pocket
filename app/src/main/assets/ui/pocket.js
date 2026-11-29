@@ -1,6 +1,7 @@
 "use strict";
 
 const paths = {
+  favorites:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>',
   sort:'<path d="M4 5h15M4 10h11M4 15h7m7-5v10m-3-3 3 3 3-3"/>',
   open:'<path d="M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
   library: '<path d="M4 5v14m5-14v14m5-14v14m3-13 3 13"/>',
@@ -41,17 +42,22 @@ const title=(label,sub='',extra='')=>'<div class="heading"><div><h1>'+esc(label)
 const subhead=(label,action='',value='',link='')=>'<div class="section-head"><h2>'+esc(label)+'</h2>'+(action?button(action,link,value,'link'):'')+'</div>';
 const back=()=>iconButton('back','back','Go back','','back');
 const badge=d=>'<span class="file-icon" '+tone(d.type)+'>'+formatIcon(d.type)+'</span>';
+function starButton(d,cls){
+  const label='Favorite '+d.name;
+  return '<button class="star '+cls+'" '+act('favorite',d.id)+' aria-label="'+esc(label)+'" aria-pressed="'+Boolean(d.favorite)+'" title="'+(d.favorite?'Remove from favorites':'Add to favorites')+'">'+icon('favorites')+'</button>';
+}
 function documentActions(id){
   return '<div class="document-actions" role="group" aria-label="Document actions">'+
     iconButton('open','open','Open',id,'doc-action primary')+
     iconButton('file','folders','Organize',id,'doc-action')+
-    iconButton('share','share','Share',id,'doc-action')+'</div>';
+    iconButton('share','share','Share',id,'doc-action')+starButton(doc(id),'doc-action')+'</div>';
 }
 function fileDate(d){
   const day=new Date(d.added||Date.now()-(d.id-1)*86400000);
   return day.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
 }
 const sortFields={
+  activity:{label:'New, then last opened',initial:'desc'},
   name:{label:'Name',asc:'A to Z',desc:'Z to A',initial:'asc'},
   date:{label:'Date added',asc:'Oldest first',desc:'Newest first',initial:'desc'},
   size:{label:'Size',asc:'Smallest first',desc:'Largest first',initial:'desc'},
@@ -59,8 +65,8 @@ const sortFields={
 };
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 function sortPreference(){
-  const [key,direction]=(model.sort||'date-desc').split('-');
-  if(!Object.prototype.hasOwnProperty.call(sortFields,key)||!['asc','desc'].includes(direction))return {key:'date',direction:'desc'};
+  const [key,direction]=(model.sort||'activity-desc').split('-');
+  if(!Object.prototype.hasOwnProperty.call(sortFields,key)||!['asc','desc'].includes(direction))return {key:'activity',direction:'desc'};
   return {key,direction};
 }
 function sortedDocuments(documents){
@@ -68,6 +74,10 @@ function sortedDocuments(documents){
   const factor=direction==='asc'?1:-1;
   return documents.slice().sort((a,b)=>{
     let difference;
+    if(key==='activity'){
+      if(Boolean(a.lastOpened)!==Boolean(b.lastOpened))return a.lastOpened?1:-1;
+      return (b.lastOpened||0)-(a.lastOpened||0)||b.added-a.added||b.id-a.id;
+    }
     if(key==='size'){
       const unknownA=a.bytes==null||a.bytes<0,unknownB=b.bytes==null||b.bytes<0;
       if(unknownA!==unknownB)return unknownA?1:-1;
@@ -82,8 +92,8 @@ function sortedDocuments(documents){
 }
 function sortControl(){
   const {key,direction}=sortPreference();
-  return '<button class="sort-control" '+act('sort')+' aria-label="Sort by '+sortFields[key].label+', '+sortFields[key][direction]+'">'+
-    icon('sort')+sortFields[key].label+' <span aria-hidden="true">'+(direction==='asc'?'↑':'↓')+'</span></button>';
+  return '<button class="sort-control" '+act('sort')+' aria-label="Sort by '+sortFields[key].label+(key==='activity'?'':', '+sortFields[key][direction])+'">'+
+    icon('sort')+sortFields[key].label+(key==='activity'?'':' <span aria-hidden="true">'+(direction==='asc'?'↑':'↓')+'</span>')+'</button>';
 }
 function sortSheet(){
   const {key,direction}=sortPreference();
@@ -92,6 +102,8 @@ function sortSheet(){
     '</fieldset><label>Order<select id="sort-direction" class="field"></select></label><button class="btn full">Apply sort</button></form>');
   const form=document.querySelector('#sort-form'),order=document.querySelector('#sort-direction');
   function directions(field,selected){
+    order.parentElement.hidden=field==='activity';
+    if(field==='activity'){order.innerHTML='';return;}
     const settings=sortFields[field];
     order.innerHTML=['asc','desc'].map(value=>'<option value="'+value+'">'+settings[value]+'</option>').join('');
     order.value=selected;
@@ -100,17 +112,31 @@ function sortSheet(){
   form.onchange=e=>{if(e.target.name==='field')directions(e.target.value,sortFields[e.target.value].initial);};
   form.onsubmit=e=>{
     e.preventDefault();
-    model.sort=form.elements.field.value+'-'+order.value;
+    model.sort=form.elements.field.value+'-'+(order.value||'desc');
     Pocket.saveSort(model.sort);close();render();screen.scrollTop=0;
   };
 }
 function rows(items,query='',limit=items.length){
   if(!items.length)return '<p class="empty">'+(query?'No matching documents. Try another word or file type.':'No documents here yet.')+'</p>';
-  return '<div class="list-tools">'+sortControl()+'</div>'+sortedDocuments(items).slice(0,limit).map(d=>{
-    const inText=query && d.snippet;
-    return '<div class="row" data-document="'+d.id+'"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(fileDate(d))+' · '+esc(d.size)+(d.label?' · '+esc(d.label):'')+(d.available?'':' · Unavailable')+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
-  }).join('');
+  const sorted=sortedDocuments(items);
+  let content;
+  if(sortPreference().key==='activity'){
+    const boundary=sorted.findIndex(d=>d.lastOpened>0);
+    const newFiles=boundary<0?sorted:sorted.slice(0,boundary);
+    const opened=boundary<0?[]:sorted.slice(boundary);
+    const newCount=Math.min(newFiles.length,Math.max(Math.ceil(limit/2),limit-opened.length));
+    const section=(label,files)=>files.length?'<section><h3 class="activity-heading">'+label+'</h3>'+files.map(d=>documentRow(d,query)).join('')+'</section>':'';
+    content=section('New documents',newFiles.slice(0,newCount))+section('Last opened',opened.slice(0,limit-newCount));
+  }else{
+    content=sorted.slice(0,limit).map(d=>documentRow(d,query)).join('');
+  }
+  return '<div class="list-tools">'+sortControl()+'</div>'+content;
 }
+function documentRow(d,query){
+  const inText=query && d.snippet;
+  return '<div class="row" data-document="'+d.id+'"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(fileDate(d))+' · '+esc(d.size)+(d.label?' · '+esc(d.label):'')+(d.available?'':' · Unavailable')+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+starButton(d,'round')+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
+}
+
 function tiles(){
   return '<div class="types" aria-label="Browse by file type">'+['All',...Object.keys(formats)].map(t=>
     '<button class="type" '+(t==='All'?act('all'):act('type',t))+'><span>'+formatIcon(t)+'</span><strong>'+esc(t==='All'?'All':formats[t][0])+'</strong></button>'
@@ -144,10 +170,14 @@ function render(){
   document.querySelector('#header-add').hidden=p!=='Library';
   document.querySelector('#sources').hidden=p==='Selection';
   const top=trail[0]?.page||p;
-  nav.innerHTML=['Library','Folders','Search'].map(n=>'<button '+act('tab',n)+(top===n?' aria-current="page"':'')+'><span>'+icon(n.toLowerCase())+'</span>'+n+'</button>').join('');
+  nav.innerHTML=['Library','Favorites','Folders','Search'].map(n=>'<button '+act('tab',n)+(top===n?' aria-current="page"':'')+'><span>'+icon(n.toLowerCase())+'</span>'+n+'</button>').join('');
   if(p==='Welcome')screen.innerHTML=welcome();
   else if(p==='Library')screen.innerHTML=home();
-  else if(p==='Folders')screen.innerHTML=folders();
+  else if(p==='Favorites'){
+    const favorites=docs().filter(d=>d.favorite);
+    screen.innerHTML=title('Favorites',countLabel(favorites.length,'document'))+
+      (favorites.length?rows(favorites):'<p class="empty">Tap the star beside a document to keep it here.</p>');
+  } else if(p==='Folders')screen.innerHTML=folders();
   else if(p==='Search'){
     screen.innerHTML='<p class="eyebrow">Local index</p>'+title('Search','Find words in filenames, labels and document text.')+'<label class="searchbox">'+icon('search')+'<input type="search" id="query" aria-label="Search documents" placeholder="Search words inside documents" value="'+esc(route.query||'')+'"></label><div class="chips">'+['All',...Object.keys(formats)].map(t=>button('filter',t,t,'chip '+((route.type||'All')===t?'on':''))).join('')+'</div><div id="results"></div>';
     document.querySelector('#query').oninput=e=>{route.query=e.target.value;searchResults();};searchResults();
@@ -188,7 +218,7 @@ function deviceOption(){
   return option('deviceInfo','search','Scan my device','Find supported documents across shared storage, including Downloads');
 }
 function deviceInfo(){
-  modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, text, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
+  modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
 }
 function sources(){
   modal('Device sources','<p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
@@ -212,6 +242,15 @@ const actions={
   start:()=>tab('Library'),welcome:()=>{close();tab('Welcome');},recent:()=>go('Recently Added'),
   close,tab,back:()=>{route=trail.pop()||{page:'Library'};render();screen.scrollTop=0;screen.focus();},goSearch:()=>{tab('Search');document.querySelector('#query').focus();},
   types:()=>go('Types'),type:t=>go('Type',{value:t}),all:()=>go('All documents'),unfiled:()=>go('Unfiled'),folder:f=>go('Folder',{value:f}),
+  favorite:id=>{
+    const d=doc(id);
+    if(!d)return;
+    const saved=Pocket.setFavorite(d.id,!d.favorite);
+    const starred=!d.favorite;
+    close();reloadModel();
+    if(route.page==='Search')searchResults();else render();
+    toast(saved?(starred?'Added to favorites':'Removed from favorites'):'Document is no longer in the library');
+  },
   detail:id=>{close();go('Detail',{id});}, filter:t=>{route.type=t;render();},file:organize,newFolder:()=>nameForm(),
   newDuring:id=>{pendingFolders=[...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value);nameForm('',id);},
   saveMembership:id=>{Pocket.file(Number(id),JSON.stringify([...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value)));reloadModel();close();render();toast('Folders updated');},

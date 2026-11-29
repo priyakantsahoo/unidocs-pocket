@@ -12,7 +12,11 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
-## Sort, select and manage files
+## Favorites, sorting and selection
+
+Tap a star beside a document to add it to **Favorites**. Tap the filled star to remove it. Favorites and opening history are stored on this phone.
+
+The default order shows documents you have yet to open in Pocket, newest addition first, followed by opened documents, most recently opened first. Opening history starts with this update, when you choose a viewer from **Open**. The library preview makes room for both groups.
 
 Use the sort control above a document list to order by name, date added, file size or document type, in either direction. Pocket remembers this choice across lists and launches. Recently Added still contains the five most recent additions.
 
@@ -30,7 +34,7 @@ Android grants broad read/write access through this setting. Automatic scans rea
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.4 |
+| File format | Content search in 0.1.5 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

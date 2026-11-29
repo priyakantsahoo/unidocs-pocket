@@ -66,7 +66,7 @@ public class LibraryFlowTest {
         indexer.importStream("keep.md",Formats.MD,new ByteArrayInputStream("cherrywood".getBytes(StandardCharsets.UTF_8)));
         assertEquals(1,lib.search("obsidian").length());
         lib.db().execSQL("DROP TABLE archived_text");
-        lib.db().setVersion(2);
+        lib.onUpgrade(lib.db(),2,3);
         lib.close();
         assertEquals(1,lib.snapshot().getJSONArray("docs").length());
         assertEquals(0,lib.search("obsidian").length());
@@ -80,6 +80,46 @@ public class LibraryFlowTest {
             assertArrayEquals(body,in.readAllBytes());
         }
         assertThrows(FileNotFoundException.class,()->provider.createDocument("inbox","application/pdf","system.TXT"));
+    }
+
+    @Test public void upgradingAddsEmptyFavoritesAndHistoryToExistingDocuments(){
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.create(null)){
+            old.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY, name TEXT)");
+            old.execSQL("INSERT INTO docs VALUES(42,'Existing.pdf')");
+            lib.onUpgrade(old,3,4);
+            try(android.database.Cursor c=old.rawQuery("SELECT name,favorite,last_opened FROM docs WHERE id=42",null)){
+                assertTrue(c.moveToFirst());
+                assertEquals("Existing.pdf",c.getString(0));
+                assertEquals(0,c.getInt(1));
+                assertEquals(0,c.getLong(2));
+            }
+        }
+    }
+
+    @Test public void favoritesAndOpenHistoryPersistAcrossRescansAndRelaunch()throws Exception{
+        indexer.importStream("notes.md",Formats.MD,new ByteArrayInputStream("library".getBytes(StandardCharsets.UTF_8)));
+        JSONObject before=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        long id=before.getLong("id");
+        assertFalse(before.getBoolean("favorite"));
+        assertEquals(0,before.getLong("lastOpened"));
+        assertTrue(lib.setFavorite(id,true));
+        android.app.PendingIntent choice=OpenHistoryReceiver.callback(context,id);
+        assertEquals(0,lib.snapshot().getJSONArray("docs").getJSONObject(0).getLong("lastOpened"));
+        android.content.Intent delivered=Shadows.shadowOf(choice).getSavedIntent();
+        assertEquals(OpenHistoryReceiver.class.getName(),delivered.getComponent().getClassName());
+        assertFalse(context.getPackageManager().getReceiverInfo(delivered.getComponent(),0).exported);
+        new OpenHistoryReceiver().onReceive(context,delivered);
+        indexer.index(id);
+        lib.close();
+        JSONObject after=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertTrue(after.getBoolean("favorite"));
+        assertTrue(after.getLong("lastOpened")>0);
+        assertTrue(lib.setFavorite(id,false));
+        assertFalse(lib.snapshot().getJSONArray("docs").getJSONObject(0).getBoolean("favorite"));
+        lib.db().delete("docs","id=?",new String[]{Long.toString(id)});
+        assertFalse(lib.setFavorite(id,true));
+        lib.recordOpened(id);
+        assertEquals(0,lib.snapshot().getJSONArray("docs").length());
     }
 
     private byte[] archive(String entry,String xml)throws IOException{

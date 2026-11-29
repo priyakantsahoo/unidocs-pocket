@@ -135,3 +135,8 @@ button:disabled{opacity:.45;cursor:default}
 .sort-control svg{width:18px;height:18px}
 .sort-fields{border:0;margin:8px 0 14px;padding:0;display:grid;gap:5px}
 .sort-fields legend{margin-bottom:5px}
+
+.star{color:#587076}
+.star[aria-pressed=true]{color:#855d09}
+.star[aria-pressed=true] svg{fill:#f7cc5d}
+.activity-heading{font-size:14px;font-weight:650;color:var(--accent);margin:12px 0 6px}

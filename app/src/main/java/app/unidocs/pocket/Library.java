@@ -18,11 +18,11 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,3);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,4);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1)");
+        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1,favorite INTEGER NOT NULL DEFAULT 0,last_opened INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX inbox_hash ON docs(hash)");
         db.execSQL("CREATE VIRTUAL TABLE idx USING fts4(name,body,label,tokenize=unicode61)");
         db.execSQL("CREATE TRIGGER clear_index AFTER DELETE ON docs BEGIN DELETE FROM idx WHERE docid=old.id; END");
@@ -49,6 +49,18 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("INSERT INTO archived_text SELECT id,item,name,size,modified FROM docs WHERE tree IS NULL AND format='TXT'");
             db.execSQL("DELETE FROM docs WHERE format='TXT'");
         }
+        if(from<4 && to>=4){
+            db.execSQL("ALTER TABLE docs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE docs ADD COLUMN last_opened INTEGER NOT NULL DEFAULT 0");
+        }
+    }
+    boolean setFavorite(long id,boolean favorite){
+        ContentValues values=new ContentValues();
+        values.put("favorite",favorite?1:0);
+        return db().update("docs",values,"id=?",new String[]{Long.toString(id)})==1;
+    }
+    void recordOpened(long id){
+        db().execSQL("UPDATE docs SET last_opened=? WHERE id=?",new Object[]{System.currentTimeMillis(),id});
     }
     SQLiteDatabase db(){return getWritableDatabase();}
     Cursor query(String sql,String...args){return db().rawQuery(sql,args);}
@@ -110,7 +122,7 @@ final class Library extends SQLiteOpenHelper {
     JSONObject snapshot()throws JSONException{
         JSONObject state=new JSONObject();
         state.put("labels",Classifier.labels());
-        state.put("sort",context.getSharedPreferences("ui",0).getString("documentSort","date-desc"));
+        state.put("sort",context.getSharedPreferences("ui",0).getString("documentSort","activity-desc"));
         state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
         Map<Long,JSONArray> memberships=new HashMap<>();
@@ -129,6 +141,7 @@ final class Library extends SQLiteOpenHelper {
                     .put("deleteLocation",str(c,"tree")==null?"Pocket inbox":DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):
                         str(c,"source")+" · "+DocumentsContract.getDocumentId(Uri.parse(str(c,"item"))))
                     .put("inbox",str(c,"tree")==null).put("stamp",num(c,"modified")).put("bytes",num(c,"size"))
+                    .put("favorite",num(c,"favorite")==1).put("lastOpened",num(c,"last_opened"))
                     .put("available",num(c,"available")==1);
                 docs.put(d);
             }
