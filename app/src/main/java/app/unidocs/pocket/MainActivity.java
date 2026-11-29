@@ -14,7 +14,7 @@ import java.io.*;
 import java.util.*;
 
 public final class MainActivity extends Activity {
-    private static final int FILES=1,TREE=2,EXPORT=3;
+    private static final int FILES=1,TREE=2,EXPORT=3,DEVICE_PERMISSION=4;
     private static final String ORIGIN="https://pocket.invalid/";
     private WebView web;
     private Library lib;
@@ -63,7 +63,11 @@ public final class MainActivity extends Activity {
         Indexer.listener=listener;work(()->{indexer.resume();indexer.refresh();});
         receive(getIntent());
     }
-    @Override protected void onResume(){super.onResume();Indexer.listener=listener;main.post(refresh);}
+    @Override protected void onResume(){super.onResume();Indexer.listener=listener;
+        if(DeviceScan.selected(this)&&!DeviceScan.granted()){
+            DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
+        }
+        main.post(refresh);}
     @Override protected void onDestroy(){
         if(Indexer.listener==listener)Indexer.listener=null;main.removeCallbacksAndMessages(null);
         if(web!=null){web.removeJavascriptInterface("Pocket");web.destroy();web=null;}
@@ -113,7 +117,13 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null)return;
+        super.onActivityResult(request,result,data);
+        if(request==DEVICE_PERMISSION){
+            if(DeviceScan.granted())enableDeviceScan();
+            else toast("Device scan is off. You can still connect a folder or import files.");
+            return;
+        }
+        if(result!=RESULT_OK||data==null)return;
         Uri uri=data.getData();
         if(request==FILES){Set<Uri> uris=new LinkedHashSet<>();collect(data,uris);imports(uris);}
         if(request==TREE&&uri!=null){work(()->{
@@ -131,6 +141,23 @@ public final class MainActivity extends Activity {
                     Indexer.notifyUi("Copy saved");
                 }
             });
+        }
+    }
+    private void enableDeviceScan(){
+        DeviceScan.select(this,true);toast("Scanning documents on this device…");
+        work(()->new DeviceScan(indexer).scan());main.post(refresh);
+    }
+    private void permissionScreen(boolean enabling){
+        if(!DeviceScan.supported())return;
+        if(enabling&&DeviceScan.granted()){enableDeviceScan();return;}
+        try{
+            Intent intent=new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName()));
+            if(enabling)startActivityForResult(intent,DEVICE_PERMISSION);else startActivity(intent);
+        }catch(ActivityNotFoundException e){
+            try{
+                Intent fallback=new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                if(enabling)startActivityForResult(fallback,DEVICE_PERMISSION);else startActivity(fallback);
+            }catch(ActivityNotFoundException missing){toast("This phone does not offer the All files access settings screen.");}
         }
     }
     private void documentAction(String action,long id){
@@ -159,6 +186,15 @@ public final class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);startActivityForResult(i,tree?TREE:FILES);
             }catch(ActivityNotFoundException e){toast("A system document picker is required.");}
         });}
+        @JavascriptInterface public void deviceScan(String action){
+            runOnUiThread(()->{
+                if("enable".equals(action))permissionScreen(true);
+                else if("settings".equals(action))permissionScreen(false);
+                else if("stop".equals(action)){
+                    DeviceScan.select(MainActivity.this,false);work(()->{DeviceScan.forget(lib);Indexer.notifyUi("Device scan stopped and its index removed");});
+                }
+            });
+        }
         @JavascriptInterface public void refreshSources(){work(()->{indexer.resume();indexer.refresh();Indexer.notifyUi("Library refreshed");});}
         @JavascriptInterface public void document(String action,long id){runOnUiThread(()->documentAction(action,id));}
         @JavascriptInterface public String folder(String op,String original,String name){

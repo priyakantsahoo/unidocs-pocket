@@ -37,19 +37,19 @@ public final class InboxProvider extends DocumentsProvider {
             row.put(Document.COLUMN_DISPLAY_NAME,Library.str(doc,"name"));
             row.put(Document.COLUMN_MIME_TYPE,Formats.valueOf(Library.str(doc,"format")).mime);
             row.put(Document.COLUMN_SIZE,Library.num(doc,"size"));row.put(Document.COLUMN_LAST_MODIFIED,Library.num(doc,"modified"));
-            row.put(Document.COLUMN_FLAGS,Document.FLAG_SUPPORTS_WRITE);
+            row.put(Document.COLUMN_FLAGS,Library.str(doc,"tree")==null?Document.FLAG_SUPPORTS_WRITE:0);
         }
         add(cursor,row);
     }
-    private Cursor owned(String id)throws FileNotFoundException{
+    private Cursor accessible(String id)throws FileNotFoundException{
         long number;try{number=Long.parseLong(id);}catch(NumberFormatException e){throw new FileNotFoundException();}
         Cursor doc=lib.document(number);
-        if(!doc.moveToFirst()||Library.str(doc,"tree")!=null){doc.close();throw new FileNotFoundException();}
+        if(!doc.moveToFirst()||(Library.str(doc,"tree")!=null&&!(DeviceScan.SOURCE.equals(Library.str(doc,"tree"))&&DeviceScan.active(lib.context)))){doc.close();throw new FileNotFoundException();}
         return doc;
     }
     public Cursor queryDocument(String id,String[] projection)throws FileNotFoundException{
         MatrixCursor cursor=new MatrixCursor(projection==null?DOC_COLS:projection);
-        if(ROOT.equals(id))append(cursor,id,null);else try(Cursor c=owned(id)){append(cursor,id,c);}
+        if(ROOT.equals(id))append(cursor,id,null);else try(Cursor c=accessible(id)){append(cursor,id,c);}
         return cursor;
     }
     public Cursor queryChildDocuments(String parent,String[] projection,String sortOrder)throws FileNotFoundException{
@@ -62,7 +62,7 @@ public final class InboxProvider extends DocumentsProvider {
     }
     public boolean isChildDocument(String parent,String child){
         if(!ROOT.equals(parent)||ROOT.equals(child))return false;
-        try(Cursor ignored=owned(child)){return true;}catch(FileNotFoundException e){return false;}
+        try(Cursor c=accessible(child)){return Library.str(c,"tree")==null;}catch(FileNotFoundException e){return false;}
     }
     static void notifyInbox(Library lib){
         lib.context.getContentResolver().notifyChange(DocumentsContract.buildChildDocumentsUri(AUTH,ROOT),null);
@@ -77,7 +77,12 @@ public final class InboxProvider extends DocumentsProvider {
         }catch(RuntimeException e){f.delete();throw e;}
     }
     public ParcelFileDescriptor openDocument(String id,String mode,CancellationSignal signal)throws FileNotFoundException{
-        try(Cursor c=owned(id)){
+        try(Cursor c=accessible(id)){
+            if(DeviceScan.SOURCE.equals(Library.str(c,"tree"))){
+                if(!"r".equals(mode))throw new FileNotFoundException("Device documents are read-only");
+                try{return ParcelFileDescriptor.open(DeviceScan.readable(lib,Library.str(c,"item")),ParcelFileDescriptor.MODE_READ_ONLY);}
+                catch(IOException e){throw new FileNotFoundException("Device document unavailable");}
+            }
             File file=lib.file(Library.str(c,"item"));int flags=ParcelFileDescriptor.parseMode(mode);
             if("r".equals(mode))return ParcelFileDescriptor.open(file,flags);
             lib.db().execSQL("UPDATE docs SET coverage='Queued',hash=NULL WHERE id=?",new Object[]{id});

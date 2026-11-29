@@ -12,11 +12,17 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 Connected folders are rescanned at startup and via **Device sources → Refresh library**. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
+## Optional device-wide scan
+
+On Android 11 or newer, choose **+ → Scan my device → Continue to Settings**, enable **Allow access to manage all files**, then return to Pocket. Pocket discovers supported documents in shared storage, including Downloads, Documents, mounted shared volumes and accessible Android/media folders. The scan reads originals in place. The folder picker and imports work independently.
+
+Android grants broad read/write access through this setting. Pocket only opens scanned source files for reading. It excludes Android/data, Android/obb, other private Android directories and symbolic links. Use **Device sources → Refresh library** to rescan. **Stop device scanning** forgets entries found only through the scan, including their indexed text and folder memberships. It preserves originals, inbox copies and connected folders. The separate Android permission settings button lets you revoke the system grant.
+
 ## Classification and search
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. The four rule-based purpose labels are Invoice, Receipt, Booking and Ticket. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.0 |
+| File format | Content search in 0.1.1 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

@@ -65,9 +65,10 @@ final class Library extends SQLiteOpenHelper {
     }
     File inbox(){File dir=new File(context.getFilesDir(),"inbox");dir.mkdirs();return dir;}
     File file(String item){return new File(inbox(),UUID.fromString(item).toString());}
-    Uri uri(Cursor c){return str(c,"tree")==null?DocumentsContract.buildDocumentUri(InboxProvider.AUTH,Long.toString(num(c,"id"))):Uri.parse(str(c,"item"));}
+    Uri uri(Cursor c){return (str(c,"tree")==null||DeviceScan.SOURCE.equals(str(c,"tree")))?DocumentsContract.buildDocumentUri(InboxProvider.AUTH,Long.toString(num(c,"id"))):Uri.parse(str(c,"item"));}
     JSONObject snapshot()throws JSONException{
         JSONObject state=new JSONObject();
+        state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
         state.put("started",context.getSharedPreferences("ui",0).getBoolean("started",false));
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
         Map<Long,JSONArray> memberships=new HashMap<>();
@@ -75,10 +76,11 @@ final class Library extends SQLiteOpenHelper {
         JSONArray docs=new JSONArray();
         try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree ORDER BY added DESC,id DESC")){
             while(c.moveToNext()){
+                if(DeviceScan.SOURCE.equals(str(c,"tree"))&&!DeviceScan.active(context))continue;
                 long id=num(c,"id");JSONObject d=new JSONObject();
                 d.put("id",id).put("name",str(c,"name")).put("type",Formats.valueOf(str(c,"format")).family)
                     .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size"))).put("added",num(c,"added"))
-                    .put("source",str(c,"source")).put("folders",memberships.getOrDefault(id,new JSONArray()))
+                    .put("source",DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):str(c,"source")).put("folders",memberships.getOrDefault(id,new JSONArray()))
                     .put("label",str(c,"override")==null?str(c,"label"):str(c,"override"))
                     .put("reason",str(c,"override")==null?str(c,"reason"):"Set by you.").put("coverage",str(c,"coverage"))
                     .put("available",num(c,"available")==1);

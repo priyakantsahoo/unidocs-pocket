@@ -61,6 +61,7 @@ final class Indexer {
             else{
                 File file;
                 if(Library.str(c,"tree")==null)file=lib.file(item);
+                else if(DeviceScan.SOURCE.equals(Library.str(c,"tree")))file=DeviceScan.readable(lib,item);
                 else{
                     temporary=File.createTempFile("index-",".tmp",lib.context.getCacheDir());file=temporary;
                     try(InputStream in=resolver.openInputStream(Uri.parse(item));OutputStream out=new FileOutputStream(file)){
@@ -91,11 +92,36 @@ final class Indexer {
     }
     void refresh(){
         List<Uri> trees=new ArrayList<>();
-        try(Cursor c=lib.query("SELECT uri FROM sources")){while(c.moveToNext())trees.add(Uri.parse(c.getString(0)));}
+        try(Cursor c=lib.query("SELECT uri FROM sources WHERE uri<>?",DeviceScan.SOURCE)){while(c.moveToNext())trees.add(Uri.parse(c.getString(0)));}
         for(Uri tree:trees)scan(tree);
+        new DeviceScan(this).scan();
+    }
+    void markMissing(String source,Set<Long> found){
+        try(Cursor c=lib.query("SELECT id FROM docs WHERE tree=?",source)){
+            while(c.moveToNext())if(!found.contains(c.getLong(0)))lib.db().execSQL("UPDATE docs SET available=0 WHERE id=?",new Object[]{c.getLong(0)});
+        }
+    }
+    private void promoteToFolder(File physical,Uri item,String source){
+        long id=lib.idFor("item",physical.getPath());
+        if(id>=0&&lib.idFor("item",item.toString())<0)
+            lib.db().execSQL("UPDATE docs SET item=?,tree=? WHERE id=? AND tree=?",new Object[]{item.toString(),source,id,DeviceScan.SOURCE});
+    }
+    long link(String item,String source,String name,Formats format,long size,long modified){
+        long id=lib.idFor("item",item);
+        if(id<0)id=lib.insert(item,source,name,format,size,modified,null);
+        else{
+            try(Cursor old=lib.document(id)){
+                old.moveToFirst();
+                if(modified!=0&&modified==Library.num(old,"modified")&&size==Library.num(old,"size")&&name.equals(Library.str(old,"name"))
+                    &&Library.num(old,"available")==1&&!"Queued".equals(Library.str(old,"coverage")))return id;
+            }
+            lib.db().execSQL("UPDATE docs SET available=1,name=?,format=?,size=?,modified=?,coverage='Queued' WHERE id=?",new Object[]{name,format.name(),size,modified,id});
+        }
+        index(id);return id;
     }
     void scan(Uri tree){
         String source=tree.toString();
+        Map<String,File> volumes=DeviceScan.volumes(lib.context);
         Set<Long> found=new HashSet<>();
         ArrayDeque<String> queue=new ArrayDeque<>();Set<String> visited=new HashSet<>();
         queue.add(DocumentsContract.getTreeDocumentId(tree));
@@ -115,25 +141,16 @@ final class Indexer {
                         Formats format=Formats.detect(name,mime);if(format==null)continue;
                         Uri item=DocumentsContract.buildDocumentUriUsingTree(tree,child);
                         long size=c.isNull(3)?-1:c.getLong(3),modified=c.getLong(4);
-                        long id=lib.idFor("item",item.toString());boolean changed=true;
-                        if(id<0)id=lib.insert(item.toString(),source,name,format,size,modified,null);
-                        else{
-                            try(Cursor old=lib.document(id)){
-                                old.moveToFirst();changed=modified==0||modified!=Library.num(old,"modified")||size!=Library.num(old,"size")
-                                    ||!name.equals(Library.str(old,"name"))||Library.num(old,"available")==0||"Queued".equals(Library.str(old,"coverage"));
-                            }
-                            lib.db().execSQL("UPDATE docs SET available=1,name=?,format=?,size=?,modified=? WHERE id=?",new Object[]{name,format.name(),size,modified,id});
-                        }
+                        File physical=DeviceScan.externalDocument(item,volumes);
+                        if(physical!=null)promoteToFolder(physical,item,source);
+                        long id=link(item.toString(),source,name,format,size,modified);
                         found.add(id);
-                        if(changed){lib.db().execSQL("UPDATE docs SET coverage='Queued' WHERE id=?",new Object[]{id});index(id);}
                         if(found.size()%20==0)notifyUi("");
                     }
                     if(c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))throw new IOException();
                 }
             }
-            try(Cursor c=lib.query("SELECT id FROM docs WHERE tree=?",source)){
-                while(c.moveToNext())if(!found.contains(c.getLong(0)))lib.db().execSQL("UPDATE docs SET available=0 WHERE id=?",new Object[]{c.getLong(0)});
-            }
+            markMissing(source,found);
             status="Scanned "+found.size()+" files · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date());
         }catch(SecurityException e){
             status="Access lost · connect this folder again";

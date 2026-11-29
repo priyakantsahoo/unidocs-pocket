@@ -61,7 +61,7 @@ function welcome(){
 function home(){
   return '<button class="searchbox" '+act('goSearch')+'>'+icon('search')+'Search your documents…</button>'+tiles()+
     '<button class="recent" '+act('recent')+'><span class="recent-icon">'+icon('word')+'</span><span><strong>Recently Added</strong><small>View your latest documents</small></span>'+icon('arrow')+'</button>'+
-    subhead('All Documents','all','','See all')+(docs().length?rows(docs().slice(0,6)):'<div class="empty"><h2>Add your first documents</h2><p>Connect a folder to find documents on this phone, or keep a copy of selected files in Pocket.</p>'+button('add','Add documents')+'</div>');
+    subhead('All Documents','all','','See all')+(docs().length?rows(docs().slice(0,6)):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
 }
 function folders(){
   return '<p class="eyebrow">Your collections</p>'+title('Folders','Group documents across device locations.',iconButton('newFolder','plus','Create a folder','','add'))+
@@ -121,8 +121,15 @@ function nameForm(current='',id=''){modal(current?'Rename folder':'Create a fold
   reloadModel();render();if(id){organize(id);for(const box of sheet.querySelectorAll('[name=membership]'))box.checked=pendingFolders.includes(box.value)||box.value===f;}else close();toast('Folder saved');
 };}
 let pendingFolders=[];
+function deviceOption(){
+  if(!model.deviceSupported||model.deviceActive)return '';
+  return option('deviceInfo','search','Scan my device','Find supported documents across shared storage, including Downloads');
+}
+function deviceInfo(){
+  modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, text, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
+}
 function sources(){
-  modal('Device sources','<p class="fine">Connected folders are indexed in place. Imported copies are stored in your Pocket inbox.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
+  modal('Device sources','<p class="fine">Connected folders are indexed in place. Imported copies are stored in your Pocket inbox.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
 }
 function reloadModel(){model=JSON.parse(Pocket.state());}
 window.refreshPocket=()=>{
@@ -154,7 +161,10 @@ const actions={
   menu:id=>modal(doc(id).name,'<div class="stack">'+option('detail','library','Document details','Location, folders and indexed text',id)+option('file','folders','Organize','Choose one or more folders',id)+option('share','share','Share a copy','Send to another app',id)+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
-  add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+'</div>'),
+  add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),
+  deviceInfo,enableDevice:()=>{close();Pocket.deviceScan('enable');},
+  stopAsk:()=>modal('Stop device scanning?','<p class="fine">Pocket will remove entries found only by the device scan, including their text index and folder assignments. Your files, connected folders and inbox copies stay on the phone.</p>'+button('stopDevice','Stop and remove index','','btn full')),
+  stopDevice:()=>{close();Pocket.deviceScan('stop');},systemAccess:()=>{close();Pocket.deviceScan('settings');},
   sources,tree:()=>{close();Pocket.picker(true);},pick:()=>{close();Pocket.picker(false);},refresh:()=>{close();Pocket.refreshSources();toast('Scanning connected folders…');}
 };
 document.querySelector('#header-add').innerHTML=icon('plus');
