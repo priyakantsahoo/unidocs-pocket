@@ -78,6 +78,7 @@ final class DeviceScan {
                 File parent=dirs.removeLast();File[] files=parent.listFiles();
                 if(files==null){unreadable++;continue;}
                 for(File f:files){
+                    Indexer.checkpoint();
                     if(!active(lib.context)){forget(lib);return;}
                     try{
                         if(java.nio.file.Files.isSymbolicLink(f.toPath()))continue;

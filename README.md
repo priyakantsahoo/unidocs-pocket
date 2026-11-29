@@ -10,7 +10,7 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 4. Open **Folders → Automatic labels → Invoice** to browse by purpose. Use **Organize** on a document to file it in any number of logical folders. Folder changes preserve the original file.
 5. Use a file’s menu to share it or save a copy. From another app, share a supported attachment to **Unidocs Pocket**, or choose the **Unidocs Pocket** destination in an Android save picker.
 
-Connected folders are rescanned at startup and via **Device sources → Refresh library**. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
+Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
 ## Optional device-wide scan
 
@@ -22,7 +22,7 @@ Android grants broad read/write access through this setting. Pocket only opens s
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. The four rule-based purpose labels are Invoice, Receipt, Booking and Ticket. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.1 |
+| File format | Content search in 0.1.2 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

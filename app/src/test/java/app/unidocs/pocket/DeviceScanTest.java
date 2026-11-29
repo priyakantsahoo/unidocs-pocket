@@ -31,13 +31,17 @@ public class DeviceScanTest {
         File file=new File(root,path);file.getParentFile().mkdirs();
         Files.write(file.toPath(),body.getBytes(StandardCharsets.UTF_8));return file;
     }
-    @Test public void scansPublicDocumentsOnlyAndRemovesIndexOnRevocation()throws Exception{
-        Context context=Library.get(RuntimeEnvironment.getApplication()).context;
+    private File mountPrimaryVolume(Context context)throws Exception{
         File root=storage.newFolder("primary");
         ShadowStorageManager manager=Shadow.extract(context.getSystemService(StorageManager.class));
         manager.resetStorageVolumeList();
         manager.addStorageVolume(new StorageVolumeBuilder("vol",root,"Shared storage",Process.myUserHandle(),Environment.MEDIA_MOUNTED)
             .setIsPrimary(true).setFsUuid("12345678-1234-1234-1234-123456789012").build());
+        return root;
+    }
+    @Test public void scansPublicDocumentsOnlyAndRemovesIndexOnRevocation()throws Exception{
+        Context context=Library.get(RuntimeEnvironment.getApplication()).context;
+        File root=mountPrimaryVolume(context);
         File original=create(root,"Download/attachment.txt","Tax Invoice · Amount due 20 · cobalt sundial");
         create(root,"Android/data/other/private.txt","forbidden");
         create(root,"Android/obb/other/secret.txt","forbidden");
@@ -68,5 +72,38 @@ public class DeviceScanTest {
         ManagerEnvironment.granted=false;scanner.scan();
         assertEquals(0,lib.search("octagon").length());assertEquals(1,lib.snapshot().getJSONArray("docs").length());
         assertTrue(original.exists());DeviceScan.select(context,false);
+    }
+
+    @Test public void backgroundJobFindsNewDownloadsAndMessagingDocuments()throws Exception{
+        Context context=Library.get(RuntimeEnvironment.getApplication()).context;
+        File root=mountPrimaryVolume(context);
+        Library lib=Library.get(context);
+        lib.db().execSQL("DELETE FROM docs");
+        lib.db().execSQL("DELETE FROM sources");
+        ManagerEnvironment.granted=true;
+        DeviceScan.select(context,true);
+        AutoIndexJob.checkSources(context);
+        android.app.job.JobScheduler jobs=context.getSystemService(android.app.job.JobScheduler.class);
+        assertTrue(jobs.getPendingJob(AutoIndexJob.PERIODIC).isPersisted());
+        assertNotNull(jobs.getPendingJob(AutoIndexJob.STORAGE_CHANGE).getTriggerContentUris());
+        create(root,"Download/unlabelled.txt","Tax Invoice. Amount due for a lapis sundial.");
+        create(root,"Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents/share.md","Amethyst workshop");
+        assertEquals(0,lib.search("lapis").length());
+
+        AutoIndexJob service=org.robolectric.Robolectric.buildService(AutoIndexJob.class).create().get();
+        android.app.job.JobParameters params=Shadow.newInstanceOf(android.app.job.JobParameters.class);
+        org.robolectric.util.ReflectionHelpers.setField(params,"jobId",AutoIndexJob.STORAGE_CHANGE);
+        assertTrue(service.onStartJob(params));
+        Indexer.worker.submit(()->{}).get(20,java.util.concurrent.TimeUnit.SECONDS);
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(1,lib.search("lapis").length());
+        assertEquals(1,lib.search("amethyst").length());
+        assertEquals(1,lib.search("Invoice").length());
+        assertNotNull(jobs.getPendingJob(AutoIndexJob.STORAGE_CHANGE));
+        DeviceScan.select(context,false);
+        AutoIndexJob.checkSources(context);
+        assertNull(jobs.getPendingJob(AutoIndexJob.STORAGE_CHANGE));
+        assertNull(jobs.getPendingJob(AutoIndexJob.PERIODIC));
+        assertEquals(0,lib.search("amethyst").length());
     }
 }

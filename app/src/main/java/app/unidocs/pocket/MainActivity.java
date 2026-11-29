@@ -60,13 +60,14 @@ public final class MainActivity extends Activity {
             }
         });
         web.loadUrl(ORIGIN+"index.html");
-        Indexer.listener=listener;work(()->{indexer.resume();indexer.refresh();});
+        Indexer.listener=listener;
         receive(getIntent());
     }
     @Override protected void onResume(){super.onResume();Indexer.listener=listener;
         if(DeviceScan.selected(this)&&!DeviceScan.granted()){
             DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
         }
+        work(()->AutoIndexJob.checkSources(getApplicationContext()));
         main.post(refresh);}
     @Override protected void onDestroy(){
         if(Indexer.listener==listener)Indexer.listener=null;main.removeCallbacksAndMessages(null);
@@ -145,7 +146,7 @@ public final class MainActivity extends Activity {
     }
     private void enableDeviceScan(){
         DeviceScan.select(this,true);toast("Scanning documents on this device…");
-        work(()->new DeviceScan(indexer).scan());main.post(refresh);
+        work(()->{AutoIndexJob.configure(lib);new DeviceScan(indexer).scan();});main.post(refresh);
     }
     private void permissionScreen(boolean enabling){
         if(!DeviceScan.supported())return;
@@ -191,7 +192,7 @@ public final class MainActivity extends Activity {
                 if("enable".equals(action))permissionScreen(true);
                 else if("settings".equals(action))permissionScreen(false);
                 else if("stop".equals(action)){
-                    DeviceScan.select(MainActivity.this,false);work(()->{DeviceScan.forget(lib);Indexer.notifyUi("Device scan stopped and its index removed");});
+                    DeviceScan.select(MainActivity.this,false);work(()->{DeviceScan.forget(lib);AutoIndexJob.configure(lib);Indexer.notifyUi("Device scan stopped and its index removed");});
                 }
             });
         }

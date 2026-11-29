@@ -75,10 +75,13 @@ final class Indexer {
             try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),new String[]{"",""});}
         }finally{if(temporary!=null)temporary.delete();}
     }
+    static void checkpoint(){
+        if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+    }
     void resume(){
         List<Long> ids=new ArrayList<>();
         try(Cursor c=lib.query("SELECT id FROM docs WHERE coverage='Queued' AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
-        for(long id:ids)index(id);
+        for(long id:ids){checkpoint();index(id);}
         if(!ids.isEmpty())notifyUi("");
     }
     void connect(Uri tree){
@@ -88,6 +91,7 @@ final class Indexer {
         Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,root);
         try(Cursor c=resolver.query(uri,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
         lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Connected')",new Object[]{tree.toString(),name});
+        AutoIndexJob.configure(lib);
         scan(tree);
     }
     void refresh(){
@@ -130,11 +134,13 @@ final class Indexer {
             lib.db().execSQL("UPDATE sources SET status='Scanning…' WHERE uri=?",new Object[]{source});notifyUi("");
             String[] fields={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
             while(!queue.isEmpty()){
+                checkpoint();
                 String dir=queue.remove();if(!visited.add(dir))continue;
                 Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
                 try(Cursor c=resolver.query(children,fields,null,null,null)){
                     if(c==null)throw new IOException();
                     while(c.moveToNext()){
+                        checkpoint();
                         String child=c.getString(0), name=c.getString(1),mime=c.getString(2);
                         if(Document.MIME_TYPE_DIR.equals(mime)){queue.add(child);continue;}
                         if(name==null)continue;
@@ -152,7 +158,7 @@ final class Indexer {
             }
             markMissing(source,found);
             status="Scanned "+found.size()+" files · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date());
-        }catch(SecurityException e){
+        }catch(java.util.concurrent.CancellationException stopped){throw stopped;}catch(SecurityException e){
             status="Access lost · connect this folder again";
             lib.db().execSQL("UPDATE docs SET available=0 WHERE tree=?",new Object[]{source});
         }catch(Exception e){status="Incomplete scan · tap Refresh to retry";}
