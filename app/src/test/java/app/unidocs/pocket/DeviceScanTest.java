@@ -42,14 +42,15 @@ public class DeviceScanTest {
     @Test public void scansPublicDocumentsOnlyAndRemovesIndexOnRevocation()throws Exception{
         Context context=Library.get(RuntimeEnvironment.getApplication()).context;
         File root=mountPrimaryVolume(context);
-        File original=create(root,"Download/attachment.txt","Tax Invoice · Amount due 20 · cobalt sundial");
-        create(root,"Android/data/other/private.txt","forbidden");
-        create(root,"Android/obb/other/secret.txt","forbidden");
+        File original=create(root,"Download/attachment.md","Tax Invoice · Amount due 20 · cobalt sundial");
+        create(root,"Android/data/other/private.md","forbidden");
+        create(root,"Android/obb/other/secret.md","forbidden");
         create(root,"Android/media/example/Docs/note.md","field notebook");
         create(root,"Music/record.mp3","audio");
+        create(root,"Download/system.TXT","diagnosticlog");
         Indexer indexer=new Indexer(context);Library lib=indexer.lib;DeviceScan scanner=new DeviceScan(indexer);
         lib.db().execSQL("DELETE FROM docs");lib.db().execSQL("DELETE FROM sources");
-        indexer.importStream("mine.txt",Formats.TXT,new ByteArrayInputStream("inbox".getBytes(StandardCharsets.UTF_8)));
+        indexer.importStream("mine.md",Formats.MD,new ByteArrayInputStream("inbox".getBytes(StandardCharsets.UTF_8)));
         ManagerEnvironment.granted=false;DeviceScan.select(context,true);scanner.scan();
         assertEquals(1,lib.snapshot().getJSONArray("docs").length());
         ManagerEnvironment.granted=true;
@@ -57,6 +58,7 @@ public class DeviceScanTest {
         assertEquals("primary volume",root,DeviceScan.volumes(context).get("primary"));
         scanner.scan();scanner.scan();
         assertEquals(lib.snapshot().toString(),3,lib.snapshot().getJSONArray("docs").length());
+        assertEquals(0,lib.search("diagnosticlog").length());
         assertEquals(1,lib.search("sundial").length());assertEquals(1,lib.search("Invoice").length());
         assertEquals(0,lib.search("forbidden").length());assertEquals(1,lib.search("notebook").length());
         assertEquals(original.getCanonicalFile(),DeviceScan.readable(lib,original.getCanonicalPath()));
@@ -67,7 +69,7 @@ public class DeviceScanTest {
         }
         assertThrows(FileNotFoundException.class,()->provider.openDocument(Long.toString(scannedId),"rw",null));
         assertFalse(provider.isChildDocument("inbox",Long.toString(scannedId)));
-        create(root,"Download/attachment.txt","revised octagon drawing");scanner.scan();
+        create(root,"Download/attachment.md","revised octagon drawing");scanner.scan();
         assertEquals(1,lib.search("octagon").length());assertEquals(0,lib.search("sundial").length());
         org.json.JSONArray listed=lib.snapshot().getJSONArray("docs");
         for(int i=0;i<listed.length();i++){
@@ -95,7 +97,7 @@ public class DeviceScanTest {
         android.app.job.JobScheduler jobs=context.getSystemService(android.app.job.JobScheduler.class);
         assertTrue(jobs.getPendingJob(AutoIndexJob.PERIODIC).isPersisted());
         assertNotNull(jobs.getPendingJob(AutoIndexJob.STORAGE_CHANGE).getTriggerContentUris());
-        create(root,"Download/unlabelled.txt","Tax Invoice. Amount due for a lapis sundial.");
+        create(root,"Download/unlabelled.md","Tax Invoice. Amount due for a lapis sundial.");
         create(root,"Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents/share.md","Amethyst workshop");
         assertEquals(0,lib.search("lapis").length());
 

@@ -21,14 +21,14 @@ public class BulkActionsTest {
         lib.db().execSQL("DELETE FROM docs");lib.db().execSQL("DELETE FROM folders");lib.db().execSQL("DELETE FROM sources");
     }
     private JSONObject imported(String name,String body)throws Exception{
-        indexer.importStream(name,Formats.TXT,new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+        indexer.importStream(name,Formats.MD,new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
         return lib.snapshot().getJSONArray("docs").getJSONObject(0);
     }
     private JSONArray memberships(long id){
         return Library.strings(lib.query("SELECT folder FROM members WHERE id=? ORDER BY folder",Long.toString(id)));
     }
     @Test public void bulkMoveKeepsOtherMembershipsInsideFolderAndRollsBackOnError()throws Exception{
-        long a=imported("a.txt","amethyst").getLong("id"),b=imported("b.txt","bronze").getLong("id");
+        long a=imported("a.md","amethyst").getLong("id"),b=imported("b.md","bronze").getLong("id");
         JSONArray ids=new JSONArray().put(a).put(b);
         lib.move(ids,"","Source",true);
         lib.db().execSQL("INSERT INTO folders VALUES('Other')");
@@ -42,7 +42,7 @@ public class BulkActionsTest {
         assertEquals("[\"Other\"]",memberships(a).toString());assertEquals("[\"Other\"]",memberships(b).toString());
     }
     @Test public void deleteRemovesSelectedBytesAndSearchButRetainsChangedFiles()throws Exception{
-        JSONObject a=imported("a.txt","amethyst"),b=imported("b.txt","bronze");
+        JSONObject a=imported("a.md","amethyst"),b=imported("b.md","bronze");
         File file;
         try(Cursor c=lib.document(a.getLong("id"))){c.moveToFirst();file=lib.file(Library.str(c,"item"));}
         lib.move(new JSONArray().put(a.getLong("id")),"","Mine",true);
@@ -76,14 +76,14 @@ public class BulkActionsTest {
             {"Course outline with learning outcomes","Education"},{"Lease agreement between the parties","Legal"},
             {"Trip itinerary with scheduled departure","Travel"},{"A note about my day",""}
         };
-        for(String[] example:cases)assertEquals(example[1],Classifier.classify("attachment.txt",example[0])[0]);
-        JSONObject a=imported("a.txt","Bank statement with opening balance"),b=imported("b.txt","Passport nationality");
+        for(String[] example:cases)assertEquals(example[1],Classifier.classify("attachment.md",example[0])[0]);
+        JSONObject a=imported("a.md","Bank statement with opening balance"),b=imported("b.md","Passport nationality");
         lib.override(a.getLong("id"),"Legal");
         lib.db().execSQL("UPDATE docs SET rules=0,label=''");
         lib.updateClassification();
         assertEquals(1,lib.search("Legal").length());assertEquals(1,lib.search("Identity").length());
         assertEquals("Finance",Classifier.group("Invoice"));assertEquals("Travel",Classifier.group("Ticket"));
-        imported("c.txt","Tax invoice and amount due");
+        imported("c.md","Tax invoice and amount due");
         assertEquals(1,lib.search("Finance").length());
     }
 }

@@ -12,9 +12,11 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
-## Select and manage files
+## Sort, select and manage files
 
-Tap **Select** on a document list or choose **Select documents** from a file’s menu. Check individual files or use **Select all**. **Move to folder** accepts an existing or new Pocket folder. From within a folder it preserves unrelated memberships. From the library, search or a category it assigns the destination as the only Pocket folder. File storage locations stay the same.
+Use the sort control above a document list to order by name, date added, file size or document type, in either direction. Pocket remembers this choice across lists and launches. Recently Added still contains the five most recent additions.
+
+Press and hold a document or choose **Select documents** from a file’s menu. The pressed file starts selected. Check individual files or use **Select all**. **Move to folder** accepts an existing or new Pocket folder. From within a folder it preserves unrelated memberships. From the library, search or a category it assigns the destination as the only Pocket folder. File storage locations stay the same.
 
 **Delete** shows the selected names and locations before confirmation. For imported files it deletes the Pocket copy. For connected and device-scanned documents it deletes the original when write access is available. Reconnect older read-only folder grants to authorize changes. Failed files remain listed with a reason. Opening, organizing and sharing are available as accessible icon buttons in document details and the context menu.
 
@@ -28,12 +30,14 @@ Android grants broad read/write access through this setting. Automatic scans rea
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.3 |
+| File format | Content search in 0.1.4 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |
-| TXT, Markdown, HTML | Plain text and visible HTML text |
+| Markdown, HTML | Markdown content and visible HTML text |
 | DOC, XLS, PPT, image-only or protected PDF | Filename search and manual labeling |
+
+Pocket skips plain-text files, including .txt system logs. Updating removes their previous catalog and search entries. Previously imported TXT copies can still be read from **Android Files → Unidocs Pocket**.
 
 Indexing runs on a background worker. It limits extraction to 64 MiB files, 4 MiB HTML inputs, and one million characters per document. Coverage appears in document details. Scans with no text layer require OCR, which is outside this build.
 

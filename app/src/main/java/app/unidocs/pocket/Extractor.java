@@ -55,7 +55,7 @@ final class Extractor {
                 case HTML:
                     if(file.length()>4L<<20)return new Result("","Filename only · large HTML");
                     out.write(Jsoup.parse(file,null,"").text());break;
-                case TXT: case MD:
+                case MD:
                     try(Reader in=textReader(file)){char[] block=new char[8192];int n;while((n=in.read(block))!=-1)out.write(block,0,n);}
                     break;
                 default: return new Result("","Filename only · legacy Office");

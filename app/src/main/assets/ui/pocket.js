@@ -1,6 +1,7 @@
 "use strict";
 
 const paths = {
+  sort:'<path d="M4 5h15M4 10h11M4 15h7m7-5v10m-3-3 3 3 3-3"/>',
   open:'<path d="M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
   library: '<path d="M4 5v14m5-14v14m5-14v14m3-13 3 13"/>',
   folders: '<path d="M3 6a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
@@ -23,7 +24,7 @@ const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 const formats = {
   PDF:['PDF','#f1ddd1','#913a23','pdf'], Word:['Word','#dce5ed','#315a7d','word'],
   Excel:['Excel','#e1e8d7','#426335','sheet'], PowerPoint:['PPT','#f0e5cd','#815b22','slides'],
-  Text:['Text','#e9e5dc','#5c5749','text'], Markdown:['Markdown','#e7e0ef','#644d77','text'], HTML:['HTML','#d9e7e5','#366662','code']
+  Markdown:['Markdown','#e7e0ef','#644d77','text'], HTML:['HTML','#d9e7e5','#366662','code']
 };
 let model=JSON.parse(Pocket.state());
 const screen=document.querySelector('#screen'), nav=document.querySelector('nav'), sheet=document.querySelector('#sheet'), sheetBody=document.querySelector('#sheet-body');
@@ -50,9 +51,62 @@ function fileDate(d){
   const day=new Date(d.added||Date.now()-(d.id-1)*86400000);
   return day.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
 }
-function rows(items,query=''){
+const sortFields={
+  name:{label:'Name',asc:'A to Z',desc:'Z to A',initial:'asc'},
+  date:{label:'Date added',asc:'Oldest first',desc:'Newest first',initial:'desc'},
+  size:{label:'Size',asc:'Smallest first',desc:'Largest first',initial:'desc'},
+  type:{label:'Type',asc:'A to Z',desc:'Z to A',initial:'asc'}
+};
+const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+function sortPreference(){
+  const [key,direction]=(model.sort||'date-desc').split('-');
+  if(!Object.prototype.hasOwnProperty.call(sortFields,key)||!['asc','desc'].includes(direction))return {key:'date',direction:'desc'};
+  return {key,direction};
+}
+function sortedDocuments(documents){
+  const {key,direction}=sortPreference();
+  const factor=direction==='asc'?1:-1;
+  return documents.slice().sort((a,b)=>{
+    let difference;
+    if(key==='size'){
+      const unknownA=a.bytes==null||a.bytes<0,unknownB=b.bytes==null||b.bytes<0;
+      if(unknownA!==unknownB)return unknownA?1:-1;
+      difference=unknownA?0:a.bytes-b.bytes;
+    }else if(key==='date'){
+      difference=a.added-b.added||a.id-b.id;
+    }else{
+      difference=collator.compare(a[key],b[key]);
+    }
+    return factor*difference||collator.compare(a.name,b.name)||a.id-b.id;
+  });
+}
+function sortControl(){
+  const {key,direction}=sortPreference();
+  return '<button class="sort-control" '+act('sort')+' aria-label="Sort by '+sortFields[key].label+', '+sortFields[key][direction]+'">'+
+    icon('sort')+sortFields[key].label+' <span aria-hidden="true">'+(direction==='asc'?'↑':'↓')+'</span></button>';
+}
+function sortSheet(){
+  const {key,direction}=sortPreference();
+  modal('Sort documents','<form id="sort-form"><fieldset class="sort-fields"><legend>Sort by</legend>'+
+    Object.entries(sortFields).map(([field,info])=>'<label class="check"><input type="radio" name="field" value="'+field+'" '+(field===key?'checked':'')+'>'+info.label+'</label>').join('')+
+    '</fieldset><label>Order<select id="sort-direction" class="field"></select></label><button class="btn full">Apply sort</button></form>');
+  const form=document.querySelector('#sort-form'),order=document.querySelector('#sort-direction');
+  function directions(field,selected){
+    const settings=sortFields[field];
+    order.innerHTML=['asc','desc'].map(value=>'<option value="'+value+'">'+settings[value]+'</option>').join('');
+    order.value=selected;
+  }
+  directions(key,direction);
+  form.onchange=e=>{if(e.target.name==='field')directions(e.target.value,sortFields[e.target.value].initial);};
+  form.onsubmit=e=>{
+    e.preventDefault();
+    model.sort=form.elements.field.value+'-'+order.value;
+    Pocket.saveSort(model.sort);close();render();screen.scrollTop=0;
+  };
+}
+function rows(items,query='',limit=items.length){
   if(!items.length)return '<p class="empty">'+(query?'No matching documents. Try another word or file type.':'No documents here yet.')+'</p>';
-  return '<div class="list-tools">'+button('select','Select','','link')+'</div>'+items.map(d=>{
+  return '<div class="list-tools">'+sortControl()+'</div>'+sortedDocuments(items).slice(0,limit).map(d=>{
     const inText=query && d.snippet;
     return '<div class="row" data-document="'+d.id+'"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(fileDate(d))+' · '+esc(d.size)+(d.label?' · '+esc(d.label):'')+(d.available?'':' · Unavailable')+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
   }).join('');
@@ -68,7 +122,7 @@ function welcome(){
 function home(){
   return '<button class="searchbox" '+act('goSearch')+'>'+icon('search')+'Search your documents…</button>'+tiles()+
     '<button class="recent" '+act('recent')+'><span class="recent-icon">'+icon('word')+'</span><span><strong>Recently Added</strong><small>View your latest documents</small></span>'+icon('arrow')+'</button>'+
-    subhead('All Documents','all','','See all')+(docs().length?rows(docs().slice(0,6)):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
+    subhead('All Documents','all','','See all')+(docs().length?rows(docs(),'',6):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
 }
 function folders(){
   return '<p class="eyebrow">Your collections</p>'+title('Folders','Group documents across device locations.',iconButton('newFolder','plus','Create a folder','','add'))+
@@ -186,10 +240,12 @@ function startSelection(first){
   close();
   const ids=route.page==='Library'?docs().map(d=>d.id):Array.from(screen.querySelectorAll('[data-document]'),row=>Number(row.dataset.document));
   go('Selection',{ids,chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
+  const selected=screen.querySelector('input[data-select-id]:checked');
+  if(selected)selected.closest('label').scrollIntoView({block:'nearest'});
 }
 function renderSelection(){
   const candidates=new Set(route.ids);
-  const list=docs().filter(d=>candidates.has(d.id));
+  const list=sortedDocuments(docs().filter(d=>candidates.has(d.id)));
   const present=new Set(list.map(d=>d.id));
   for(const id of route.chosen)if(!present.has(id))route.chosen.delete(id);
   const count=route.chosen.size;
@@ -241,10 +297,41 @@ window.bulkDeleted=report=>{
   if(welcomeAfterDelete){welcomeAfterDelete=false;window.showPocketWelcome();}
 };
 Object.assign(actions,{
-  select:()=>startSelection(),selectOne:startSelection,
+  sort:sortSheet,selectOne:startSelection,
   selectAll:()=>{const ids=new Set(route.ids);const valid=docs().filter(d=>ids.has(d.id));route.chosen=route.chosen.size===valid.length?new Set():new Set(valid.map(d=>d.id));render();},
   moveSelected:chooseDestination,deleteSelected:confirmDeletion
 });
+// Delegate to the list so search, category and folder results share the same gesture.
+let press=null, consumeRelease=false;
+function cancelPress(){
+  if(press)clearTimeout(press.timer);
+  press=null;
+}
+document.addEventListener('pointerdown',event=>{
+  consumeRelease=false;
+  cancelPress();
+  const row=event.target.closest('.row-main[data-action="detail"]');
+  if(!row||!event.isPrimary||event.button!==0)return;
+  press={pointer:event.pointerId,x:event.clientX,y:event.clientY,timer:setTimeout(()=>{
+    cancelPress();
+    if(!row.isConnected)return;
+    consumeRelease=true;
+    startSelection(row.dataset.value);
+  },480)};
+},true);
+document.addEventListener('pointermove',event=>{
+  if(press&&event.pointerId===press.pointer&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>10)cancelPress();
+},true);
+for(const event of ['pointerup','pointercancel'])document.addEventListener(event,cancelPress,true);
+screen.addEventListener('scroll',cancelPress,{passive:true});
+window.addEventListener('blur',cancelPress);
+document.addEventListener('visibilitychange',cancelPress);
+screen.addEventListener('contextmenu',event=>{if(event.target.closest('.row-main')||consumeRelease)event.preventDefault();});
+document.addEventListener('click',event=>{
+  if(consumeRelease&&event.detail!==0){
+    consumeRelease=false;event.preventDefault();event.stopImmediatePropagation();
+  }
+},true);
 screen.addEventListener('change',e=>{
   if(!e.target.matches('[data-select-id]'))return;
   const id=Number(e.target.dataset.selectId);

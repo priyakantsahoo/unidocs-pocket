@@ -129,3 +129,9 @@ dialog{bottom:0;width:min(100%,520px)}
 button:disabled{opacity:.45;cursor:default}
 .delete-list{padding:0;list-style:none;max-height:35vh;overflow:auto}
 .delete-list li{padding:8px 0;border-bottom:1px solid var(--line)}
+
+.row-main{touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.sort-control{display:inline-flex;align-items:center;gap:7px;min-height:48px;padding:0 9px;color:var(--accent);font-size:13px;font-weight:650}
+.sort-control svg{width:18px;height:18px}
+.sort-fields{border:0;margin:8px 0 14px;padding:0;display:grid;gap:5px}
+.sort-fields legend{margin-bottom:5px}

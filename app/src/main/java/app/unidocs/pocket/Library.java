@@ -18,7 +18,7 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,2);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,3);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
@@ -29,17 +29,26 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE folders(name TEXT PRIMARY KEY COLLATE NOCASE)");
         db.execSQL("CREATE TABLE members(id INTEGER REFERENCES docs ON DELETE CASCADE,folder TEXT COLLATE NOCASE REFERENCES folders(name) ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY KEY(id,folder))");
         createBulkIndexes(db);
+        createTextArchive(db);
+    }
+    private void createTextArchive(SQLiteDatabase db){
+        db.execSQL("CREATE TABLE archived_text(id INTEGER PRIMARY KEY,item TEXT NOT NULL,name TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL)");
     }
     private void createBulkIndexes(SQLiteDatabase db){
         db.execSQL("CREATE INDEX unclassified_revision ON docs(id) WHERE rules=0 AND coverage<>'Queued'");
         db.execSQL("CREATE TABLE pending_delete(id INTEGER PRIMARY KEY REFERENCES docs ON DELETE CASCADE)");
     }
     public void onUpgrade(SQLiteDatabase db,int from,int to){
-        if(from==1 && to==2){
+        if(from<2 && to>=2){
             db.execSQL("ALTER TABLE docs ADD COLUMN rules INTEGER NOT NULL DEFAULT 0");
             createBulkIndexes(db);
         }
-        else throw new IllegalStateException("Unknown database version");
+        if(from<3 && to>=3){
+            createTextArchive(db);
+            // Keep imported copies accessible under their existing Android document IDs.
+            db.execSQL("INSERT INTO archived_text SELECT id,item,name,size,modified FROM docs WHERE tree IS NULL AND format='TXT'");
+            db.execSQL("DELETE FROM docs WHERE format='TXT'");
+        }
     }
     SQLiteDatabase db(){return getWritableDatabase();}
     Cursor query(String sql,String...args){return db().rawQuery(sql,args);}
@@ -101,6 +110,7 @@ final class Library extends SQLiteOpenHelper {
     JSONObject snapshot()throws JSONException{
         JSONObject state=new JSONObject();
         state.put("labels",Classifier.labels());
+        state.put("sort",context.getSharedPreferences("ui",0).getString("documentSort","date-desc"));
         state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
         Map<Long,JSONArray> memberships=new HashMap<>();

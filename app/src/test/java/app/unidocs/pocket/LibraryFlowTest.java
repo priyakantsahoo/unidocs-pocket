@@ -52,6 +52,36 @@ public class LibraryFlowTest {
         lib.db().execSQL("DELETE FROM folders");
         assertEquals(1,lib.snapshot().getJSONArray("docs").length());
     }
+    @Test public void upgradingRemovesTextFromCatalogButKeepsImportedCopyReadable()throws Exception{
+        assertNull(Formats.detect("system.TXT","application/pdf"));
+        assertNull(Formats.detect("log","text/plain"));
+        assertEquals(Formats.MD,Formats.detect("notes.md","text/plain"));
+        byte[] body="obsidian diagnostics".getBytes(StandardCharsets.UTF_8);
+        String item=java.util.UUID.randomUUID().toString();
+        java.nio.file.Files.write(lib.file(item).toPath(),body);
+        long id=lib.insert(item,null,"system.txt",Formats.MD,body.length,1,null);
+        indexer.index(id);
+        lib.move(new JSONArray().put(id),"","Logs",true);
+        lib.db().execSQL("UPDATE docs SET format='TXT' WHERE id=?",new Object[]{id});
+        indexer.importStream("keep.md",Formats.MD,new ByteArrayInputStream("cherrywood".getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1,lib.search("obsidian").length());
+        lib.db().execSQL("DROP TABLE archived_text");
+        lib.db().setVersion(2);
+        lib.close();
+        assertEquals(1,lib.snapshot().getJSONArray("docs").length());
+        assertEquals(0,lib.search("obsidian").length());
+        assertEquals(1,lib.search("cherrywood").length());
+        assertEquals(0,Library.strings(lib.query("SELECT id FROM members WHERE folder='Logs'")).length());
+        InboxProvider provider=Robolectric.setupContentProvider(InboxProvider.class);
+        try(android.database.Cursor children=provider.queryChildDocuments("inbox",null,(String)null)){
+            assertEquals(2,children.getCount());
+        }
+        try(InputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(provider.openDocument(Long.toString(id),"r",null))){
+            assertArrayEquals(body,in.readAllBytes());
+        }
+        assertThrows(FileNotFoundException.class,()->provider.createDocument("inbox","application/pdf","system.TXT"));
+    }
+
     private byte[] archive(String entry,String xml)throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(ZipOutputStream zip=new ZipOutputStream(bytes)){
@@ -65,7 +95,7 @@ public class LibraryFlowTest {
             {Formats.XLSX,archive("xl/sharedStrings.xml","<sst><si><t>silver compass</t></si></sst>"),"compass"},
             {Formats.PPTX,archive("ppt/slides/slide1.xml","<sld><p><t>indigo ribbon</t></p></sld>"),"indigo"},
             {Formats.HTML,"<p>violet notebook</p>".getBytes(StandardCharsets.UTF_8),"violet"},
-            {Formats.TXT,"Ticket PNR 904, coach B, sapphire".getBytes(StandardCharsets.UTF_16),"sapphire"},
+            {Formats.MD,"Ticket PNR 904, coach B, sapphire".getBytes(StandardCharsets.UTF_16),"sapphire"},
             {Formats.MD,"# Booking confirmation\nGuest name: clover".getBytes(StandardCharsets.UTF_8),"clover"}
         };
         for(Object[] f:files){

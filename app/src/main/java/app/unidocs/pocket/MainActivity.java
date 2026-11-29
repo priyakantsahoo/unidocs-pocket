@@ -98,18 +98,12 @@ public final class MainActivity extends Activity {
             ArrayList<?> streams=intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if(streams!=null)for(Object item:streams)if(item instanceof Uri)items.add((Uri)item);
         }
-        collect(intent,items);String text=intent.getStringExtra(Intent.EXTRA_TEXT);
-        if(items.isEmpty()&&(text==null||text.isEmpty()))return;
+        collect(intent,items);
+        if(items.isEmpty())return;
         new AlertDialog.Builder(this).setTitle("Save to Pocket?")
-            .setMessage(items.isEmpty()?"Keep this text in your Pocket inbox.":"Keep "+items.size()+" shared document(s) in your Pocket inbox.")
+            .setMessage("Keep "+items.size()+" shared document(s) in your Pocket inbox.")
             .setNegativeButton("Cancel",(d,w)->setIntent(new Intent()))
-            .setPositiveButton("Save",(d,w)->{
-                setIntent(new Intent());
-                if(items.isEmpty())work(()->{
-                    try(InputStream in=new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))){
-                        Indexer.notifyUi(indexer.importStream("Shared text.txt",Formats.TXT,in));}
-                });else imports(items);
-            }).show();
+            .setPositiveButton("Save",(d,w)->{setIntent(new Intent());imports(items);}).show();
     }
     private static void collect(Intent intent,Set<Uri> items){
         ClipData clip=intent.getClipData();
@@ -188,6 +182,10 @@ public final class MainActivity extends Activity {
         }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
     }
     public final class Bridge {
+        @JavascriptInterface public void saveSort(String value){
+            if(value!=null&&value.matches("(name|date|size|type)-(asc|desc)"))
+                getSharedPreferences("ui",0).edit().putString("documentSort",value).apply();
+        }
         @JavascriptInterface public String state(){try{return lib.snapshot().toString();}catch(Exception e){throw new IllegalStateException(e);}}
         @JavascriptInterface public String search(String q){try{return lib.search(q).toString();}catch(Exception e){return "[]";}}
         @JavascriptInterface public void picker(boolean tree){runOnUiThread(()->{
