@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
             public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
                 String url=request.getUrl().toString();String asset=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                if(Arrays.asList("index.html","pocket.css","format-icons.js","pocket.js","welcome.webp").contains(asset)){
+                if(Arrays.asList("index.html","pocket.css","format-icons.js","pocket.js","review.js","welcome.webp").contains(asset)){
                     String type=asset.endsWith(".html")?"text/html":asset.endsWith(".css")?"text/css":asset.endsWith(".webp")?"image/webp":"application/javascript";
                     try{return new WebResourceResponse(type,asset.endsWith(".webp")?null:"UTF-8",getAssets().open("ui/"+asset));}catch(IOException ignored){}
                 }
@@ -185,7 +185,32 @@ public final class MainActivity extends Activity {
             handoff(chooser,-1);
         }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
     }
+    private void duplicateResult(String callback,int request,JSONObject report){
+        runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window."+callback+"("+request+","+report+")",null);});
+    }
     public final class Bridge {
+        @JavascriptInterface public void reviewDocuments(String ids)throws JSONException{lib.reviewed(new JSONArray(ids));}
+        @JavascriptInterface public void ignoreDirectory(long id){lib.ignoreFolder(id);}
+        @JavascriptInterface public void restoreDirectory(String key){
+            lib.db().delete("excluded","directory=?",new String[]{key});
+            work(indexer::refresh);
+        }
+        @JavascriptInterface public void scanDuplicates(int request){
+            work(()->{
+                JSONObject report;
+                try{report=new DuplicateReview(lib).scan();}
+                catch(Exception e){report=new JSONObject().put("error","Scan could not finish. Try again.");}
+                duplicateResult("duplicatesFound",request,report);
+            });
+        }
+        @JavascriptInterface public void cleanDuplicates(int request,long keep,String digest,String items){
+            work(()->{
+                JSONObject report;
+                try{report=new DuplicateReview(lib).clean(keep,digest,new JSONArray(items));}
+                catch(Exception e){report=new JSONObject().put("error","Cleanup was interrupted. Scan again.");}
+                duplicateResult("duplicatesCleaned",request,report);
+            });
+        }
         @JavascriptInterface public boolean setFavorite(long id,boolean favorite){return lib.setFavorite(id,favorite);}
         @JavascriptInterface public void saveSort(String value){
             if("activity-desc".equals(value)||(value!=null&&value.matches("(name|date|size|type)-(asc|desc)")))

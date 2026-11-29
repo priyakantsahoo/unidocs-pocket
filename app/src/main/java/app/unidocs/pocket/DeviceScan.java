@@ -63,6 +63,7 @@ final class DeviceScan {
         if(!active(lib.context)){forget(lib);return;}
         lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Scanning…')",new Object[]{SOURCE,"Device documents"});
         Map<String,File> volumes=volumes(lib.context);
+        Set<String> ignored=lib.exclusions();
         Set<String> linkedPaths=new HashSet<>();
         try(Cursor c=lib.query("SELECT item FROM docs WHERE tree IS NOT NULL AND tree<>? AND available=1",SOURCE)){
             while(c.moveToNext()){
@@ -75,7 +76,10 @@ final class DeviceScan {
             ArrayDeque<File> dirs=new ArrayDeque<>();dirs.add(volume);
             while(!dirs.isEmpty()){
                 if(!active(lib.context)){forget(lib);return;}
-                File parent=dirs.removeLast();File[] files=parent.listFiles();
+                File parent=dirs.removeLast();
+                String directory=parent.getAbsolutePath()+"/";
+                if(Library.excluded(directory,ignored))continue;
+                File[] files=parent.listFiles();
                 if(files==null){unreadable++;continue;}
                 for(File f:files){
                     Indexer.checkpoint();
@@ -89,7 +93,7 @@ final class DeviceScan {
                         if(f.isDirectory()){dirs.add(f);continue;}
                         Formats format=Formats.detect(f.getName(),null);if(format==null||!f.isFile())continue;
                         String path=f.getCanonicalPath();if(linkedPaths.contains(path))continue;
-                        long id=indexer.link(path,SOURCE,f.getName(),format,f.length(),f.lastModified());found.add(id);
+                        long id=indexer.link(path,SOURCE,f.getName(),format,f.length(),f.lastModified(),directory,parent.getPath());found.add(id);
                         if(android.os.SystemClock.elapsedRealtime()-lastUpdate>1500){
                             status("Scanning · "+found.size()+" documents");lastUpdate=android.os.SystemClock.elapsedRealtime();
                         }

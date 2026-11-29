@@ -155,6 +155,7 @@ function welcome(){
 function home(){
   return '<button class="searchbox" '+act('goSearch')+'>'+icon('search')+'Search your documents…</button>'+tiles()+
     '<button class="recent" '+act('recent')+'><span class="recent-icon">'+icon('word')+'</span><span><strong>Recently Added</strong><small>View your latest documents</small></span>'+icon('arrow')+'</button>'+
+    '<div class="review-tools">'+button('smartInbox','Smart Inbox · '+docs().filter(d=>!d.reviewed&&d.available).length,'','btn alt')+button('duplicates','Duplicate review','','btn alt')+'</div>'+
     subhead('All Documents','all','','See all')+(docs().length?rows(docs(),'',6):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
 }
 function folders(){
@@ -180,6 +181,8 @@ function render(){
   nav.innerHTML=['Library','Favorites','Folders','Search'].map(n=>'<button '+act('tab',n)+(top===n?' aria-current="page"':'')+'><span>'+icon(n.toLowerCase())+'</span>'+n+'</button>').join('');
   if(p==='Welcome')screen.innerHTML=welcome();
   else if(p==='Library')screen.innerHTML=home();
+  else if(p==='Smart Inbox')screen.innerHTML=smartInbox();
+  else if(p==='Duplicates')screen.innerHTML=duplicateView();
   else if(p==='Favorites'){
     const favorites=docs().filter(d=>d.favorite);
     screen.innerHTML=title('Favorites',countLabel(favorites.length,'document'))+
@@ -229,7 +232,7 @@ function deviceInfo(){
   modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
 }
 function sources(){
-  modal('Device sources','<p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
+  modal('Device sources','<p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('exclusions','folders','Ignored folders','Manage folder exclusions')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
 }
 function reloadModel(){model=JSON.parse(Pocket.state());}
 window.refreshPocket=()=>{
@@ -268,7 +271,7 @@ const actions={
   category:value=>go('Label',{value}),
   label:id=>modal('Document classification','<p class="fine">Your choice is kept when the file is indexed again.</p><div class="stack">'+[...model.labels,'Unclassified'].map(label=>button('setLabel',label,Number(id)+'|'+label,'btn alt')).join('')+'</div>'),
   setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);reloadModel();close();render();},
-  menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
+  menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
   add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),
@@ -286,7 +289,7 @@ window.showPocketWelcome=()=>{
 function startSelection(first){
   close();
   const ids=route.page==='Library'?docs().map(d=>d.id):Array.from(screen.querySelectorAll('[data-document]'),row=>Number(row.dataset.document));
-  go('Selection',{ids,chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
+  go('Selection',{ids,reviewing:route.page==='Smart Inbox',chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
   const selected=screen.querySelector('input[data-select-id]:checked');
   if(selected)selected.closest('label').scrollIntoView({block:'nearest'});
 }
@@ -299,7 +302,7 @@ function renderSelection(){
   screen.innerHTML=back()+title('Select documents',count+' selected')+
     '<div class="list-tools">'+button('selectAll',count===list.length?'Clear selection':'Select all','','link')+'</div>'+
     list.map(d=>'<label class="row selectable"><input type="checkbox" data-select-id="'+d.id+'" '+(route.chosen.has(d.id)?'checked':'')+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(d.source)+'</span></span></label>').join('');
-  nav.innerHTML='<div class="bulk-bar"><button class="btn alt" '+act('moveSelected')+(count?'':' disabled')+'>Move to folder</button><button class="btn danger" '+act('deleteSelected')+(count?'':' disabled')+'>Delete</button></div>';
+  nav.innerHTML='<div class="bulk-bar"><button class="btn alt" '+act('moveSelected')+(count?'':' disabled')+'>Move to folder</button><button class="btn '+(route.reviewing?'alt':'danger')+'" '+act(route.reviewing?'reviewSelected':'deleteSelected')+(count?'':' disabled')+'>'+(route.reviewing?'Mark reviewed':'Delete')+'</button></div>';
   document.querySelector('#sources').hidden=true;
 }
 function selectedDocs(){return docs().filter(d=>route.chosen.has(d.id));}

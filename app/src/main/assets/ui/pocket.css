@@ -140,3 +140,11 @@ button:disabled{opacity:.45;cursor:default}
 .star[aria-pressed=true]{color:#855d09}
 .star[aria-pressed=true] svg{fill:#f7cc5d}
 .activity-heading{font-size:14px;font-weight:650;color:var(--accent);margin:12px 0 6px}
+
+.review-tools{display:flex;gap:8px;margin:8px 0 14px}
+.review-tools button{flex:1}
+.inbox-group h2{font-size:15px;overflow-wrap:anywhere}
+.inbox-group .link{flex:none}
+.duplicate-set{margin:12px 0;background:#ffffffb5;padding:2px 12px 10px;border-radius:7px}
+.copy-line{display:flex;align-items:center;gap:10px;padding:8px 0;min-width:0;overflow-wrap:anywhere}
+.copy-line strong{font-size:14px}

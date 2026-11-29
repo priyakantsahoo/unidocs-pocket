@@ -82,6 +82,18 @@ public class LibraryFlowTest {
         assertThrows(FileNotFoundException.class,()->provider.createDocument("inbox","application/pdf","system.TXT"));
     }
 
+    @Test public void smartInboxUpgradeReviewsPastFilesAndQueuesNewOnes(){
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.create(null)){
+            old.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY)");
+            old.execSQL("INSERT INTO docs VALUES(1)");
+            lib.onUpgrade(old,5,6);old.execSQL("INSERT INTO docs(id) VALUES(2)");
+            try(android.database.Cursor c=old.rawQuery("SELECT reviewed FROM docs ORDER BY id",null)){
+                assertTrue(c.moveToNext());assertEquals(1,c.getInt(0));
+                assertTrue(c.moveToNext());assertEquals(0,c.getInt(0));
+            }
+        }
+    }
+
     @Test public void upgradingAddsEmptyFavoritesAndHistoryToExistingDocuments(){
         try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.create(null)){
             old.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY, name TEXT)");

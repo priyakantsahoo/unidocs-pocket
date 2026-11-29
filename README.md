@@ -12,6 +12,14 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
+## Smart Inbox and duplicate review
+
+Open **Library → Smart Inbox** to review newly discovered documents by source folder. Long-press a document, select others, and choose **Mark reviewed** or **Move to folder**. Filing a document also marks it reviewed. On upgrade, existing library entries start as reviewed.
+
+**Ignore folder** hides a physical source folder and its subfolders from the library, search, and duplicate review. Scans skip those folders. The originals, favorites and logical folder assignments stay in place. Use **Ignored folders → Restore** to include the folder again.
+
+Open **Library → Duplicate review** to check available files locally. Pocket compares SHA-256 fingerprints, including files with different names. Choose the copy to keep, review the paths, and confirm before removing other copies. Pocket rechecks contents and storage access before deletion and reports any copies it could not safely remove.
+
 ## Favorites, sorting and selection
 
 Tap a star beside a document to add it to **Favorites**. Tap the filled star to remove it. Favorites and opening history are stored on this phone.
@@ -36,7 +44,7 @@ Android grants broad read/write access through this setting. Automatic scans rea
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.6 |
+| File format | Content search in 0.1.7 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

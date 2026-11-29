@@ -6,6 +6,7 @@ import android.os.Environment;
 import android.os.Process;
 import android.os.storage.StorageManager;
 import org.junit.*;
+import org.json.*;
 import org.junit.runner.RunWith;
 import org.junit.rules.TemporaryFolder;
 import org.robolectric.RobolectricTestRunner;
@@ -27,6 +28,13 @@ public class DeviceScanTest {
         @Implementation(minSdk=30) protected static boolean isExternalStorageManager(){return granted;}
     }
     @Rule public TemporaryFolder storage=new TemporaryFolder();
+    @Before public void clearCatalog(){
+        Library lib=Library.get(RuntimeEnvironment.getApplication());
+        lib.db().execSQL("DELETE FROM docs");
+        lib.db().execSQL("DELETE FROM sources");
+        lib.db().execSQL("DELETE FROM folders");
+        lib.db().execSQL("DELETE FROM excluded");
+    }
     private File create(File root,String path,String body)throws IOException{
         File file=new File(root,path);file.getParentFile().mkdirs();
         Files.write(file.toPath(),body.getBytes(StandardCharsets.UTF_8));return file;
@@ -83,6 +91,66 @@ public class DeviceScanTest {
         ManagerEnvironment.granted=false;scanner.scan();
         assertEquals(0,lib.search("octagon").length());assertEquals(1,lib.snapshot().getJSONArray("docs").length());
         assertTrue(original.exists());DeviceScan.select(context,false);
+    }
+
+    @Test public void smartInboxReviewAndExclusionsSurviveRescanning()throws Exception{
+        Library lib=Library.get(RuntimeEnvironment.getApplication());
+        File root=mountPrimaryVolume(lib.context);
+        ManagerEnvironment.granted=true;DeviceScan.select(lib.context,true);
+        DeviceScan scanner=new DeviceScan(new Indexer(lib.context));
+        File original=create(root,"Download/letter.md","periwinkle");
+        create(root,"Download/sub/note.md","amethyst");
+        create(root,"Downloads/bill.md","separate sibling");
+        scanner.scan();
+        long id=lib.idFor("item",original.getCanonicalPath());
+        String key=original.getParentFile().getCanonicalPath()+"/";
+        lib.reviewed(new JSONArray().put(id));
+        scanner.scan();
+        try(android.database.Cursor c=lib.document(id)){
+            assertTrue(c.moveToFirst());assertEquals(1,Library.num(c,"reviewed"));
+            assertEquals(key,Library.str(c,"directory"));
+        }
+        lib.ignoreFolder(id);
+        assertEquals(1,lib.snapshot().getJSONArray("docs").length());
+        assertEquals(0,lib.search("periwinkle").length());assertEquals(0,lib.search("amethyst").length());
+        File arrival=create(root,"Download/new.md","new arrival");
+        scanner.scan();assertEquals(-1,lib.idFor("item",arrival.getCanonicalPath()));
+        assertTrue(original.exists());assertTrue(arrival.exists());
+        lib.db().delete("excluded","directory=?",new String[]{key});
+        scanner.scan();assertEquals(4,lib.snapshot().getJSONArray("docs").length());
+        long newId=lib.idFor("item",arrival.getCanonicalPath());
+        lib.move(new JSONArray().put(newId),"","Travel",true);
+        try(android.database.Cursor c=lib.document(newId)){assertTrue(c.moveToFirst());assertEquals(1,Library.num(c,"reviewed"));}
+        assertEquals(1,lib.search("periwinkle").length());
+        DeviceScan.select(lib.context,false);
+    }
+
+    @Test public void duplicateCleanupChecksBothCopiesAndPreservesTheKeeper()throws Exception{
+        Library lib=Library.get(RuntimeEnvironment.getApplication());
+        File root=mountPrimaryVolume(lib.context);
+        ManagerEnvironment.granted=true;DeviceScan.select(lib.context,true);
+        File keep=create(root,"Download/first.md","same");
+        File remove=create(root,"Documents/renamed.md","same");
+        File separate=create(root,"Documents/other.md","diff");
+        new DeviceScan(new Indexer(lib.context)).scan();
+        long keepId=lib.idFor("item",keep.getCanonicalPath()),removeId=lib.idFor("item",remove.getCanonicalPath());
+        DuplicateReview review=new DuplicateReview(lib);
+        JSONObject scan=review.scan();
+        assertEquals(scan.toString(),1,scan.getJSONArray("groups").length());
+        JSONObject group=scan.getJSONArray("groups").getJSONObject(0);
+        assertEquals(2,group.getJSONArray("ids").length());
+        String digest=group.getString("digest");
+        JSONArray selected=new JSONArray().put(new JSONObject().put("id",removeId).put("name","renamed.md")
+            .put("stamp",remove.lastModified()).put("bytes",remove.length()));
+        create(root,"Download/first.md","edit");
+        assertEquals(1,review.clean(keepId,digest,selected).getJSONArray("failures").length());
+        assertTrue(remove.exists());
+        create(root,"Download/first.md","same");
+        assertEquals(1,review.clean(removeId,digest,selected).getJSONArray("failures").length());
+        assertEquals(1,review.clean(keepId,digest,selected).getInt("deleted"));
+        assertTrue(keep.exists());assertFalse(remove.exists());assertTrue(separate.exists());
+        assertEquals(0,review.scan().getJSONArray("groups").length());
+        DeviceScan.select(lib.context,false);
     }
 
     @Test public void backgroundJobFindsNewDownloadsAndMessagingDocuments()throws Exception{

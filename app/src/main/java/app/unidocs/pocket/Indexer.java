@@ -103,11 +103,11 @@ final class Indexer {
         new FileDeletion(lib).recover();
         lib.updateClassification();
         List<Long> ids=new ArrayList<>();
-        try(Cursor c=lib.query("SELECT id FROM docs WHERE coverage='Queued' AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
+        try(Cursor c=lib.query("SELECT id FROM docs d WHERE coverage='Queued' AND available=1 AND "+Library.INCLUDED)){while(c.moveToNext())ids.add(c.getLong(0));}
         for(long id:ids){checkpoint();index(id);}
         if(!ids.isEmpty())notifyUi("");
         ids.clear();
-        try(Cursor c=lib.query("SELECT id FROM docs WHERE saved IS NULL AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
+        try(Cursor c=lib.query("SELECT id FROM docs d WHERE saved IS NULL AND available=1 AND "+Library.INCLUDED)){while(c.moveToNext())ids.add(c.getLong(0));}
         int count=0;
         for(long id:ids){
             checkpoint();index(id,true);
@@ -120,7 +120,7 @@ final class Indexer {
         String root=DocumentsContract.getTreeDocumentId(tree);
         String name=root;
         Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,root);
-        try(Cursor c=resolver.query(uri,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
+        try(Cursor c=resolver.query(uri,new String[]{Document.COLUMN_DISPLAY_NAME},null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
         lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Connected')",new Object[]{tree.toString(),name});
         AutoIndexJob.configure(lib);
         scan(tree);
@@ -141,12 +141,13 @@ final class Indexer {
         if(id>=0&&lib.idFor("item",item.toString())<0)
             lib.db().execSQL("UPDATE docs SET item=?,tree=? WHERE id=? AND tree=?",new Object[]{item.toString(),source,id,DeviceScan.SOURCE});
     }
-    long link(String item,String source,String name,Formats format,long size,long modified){
+    long link(String item,String source,String name,Formats format,long size,long modified,String directory,String label){
         long id=lib.idFor("item",item);
-        if(id<0)id=lib.insert(item,source,name,format,size,modified,null);
+        if(id<0)id=lib.insert(item,source,name,format,size,modified,null,directory,label);
         else{
             try(Cursor old=lib.document(id)){
                 old.moveToFirst();
+                if(!directory.equals(Library.str(old,"directory"))||!label.equals(Library.str(old,"directory_label")))setDirectory(id,directory,label);
                 if(modified!=0&&modified==Library.num(old,"modified")&&size==Library.num(old,"size")&&name.equals(Library.str(old,"name"))
                     &&Library.num(old,"available")==1&&!"Queued".equals(Library.str(old,"coverage")))return id;
             }
@@ -154,33 +155,48 @@ final class Indexer {
         }
         index(id);return id;
     }
+    private void setDirectory(long id,String key,String label){
+        lib.db().execSQL("UPDATE docs SET directory=?,directory_label=? WHERE id=?",new Object[]{key,label,id});
+    }
+    private static final class Folder {
+        final String id,key,label;
+        Folder(String id,String key,String label){this.id=id;this.key=key;this.label=label;}
+    }
     void scan(Uri tree){
         String source=tree.toString();
         Map<String,File> volumes=DeviceScan.volumes(lib.context);
         Set<Long> found=new HashSet<>();
-        ArrayDeque<String> queue=new ArrayDeque<>();Set<String> visited=new HashSet<>();
-        queue.add(DocumentsContract.getTreeDocumentId(tree));
+        ArrayDeque<Folder> queue=new ArrayDeque<>();Set<String> visited=new HashSet<>();
+        Set<String> ignored=lib.exclusions();
+        String root=DocumentsContract.getTreeDocumentId(tree),rootLabel=root;
+        try(Cursor c=lib.query("SELECT name FROM sources WHERE uri=?",source)){if(c.moveToFirst())rootLabel=c.getString(0);}
+        queue.add(new Folder(root,source+"/",rootLabel));
         String status;
         try{
             lib.db().execSQL("UPDATE sources SET status='Scanning…' WHERE uri=?",new Object[]{source});notifyUi("");
             String[] fields={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
             while(!queue.isEmpty()){
                 checkpoint();
-                String dir=queue.remove();if(!visited.add(dir))continue;
+                Folder folder=queue.remove();
+                String dir=folder.id;if(!visited.add(dir))continue;
+                File physicalDir=DeviceScan.externalDocument(DocumentsContract.buildDocumentUriUsingTree(tree,dir),volumes);
+                String directory=physicalDir==null?folder.key:physicalDir.getPath()+"/";
+                String label=physicalDir==null?folder.label:physicalDir.getPath();
+                if(Library.excluded(directory,ignored))continue;
                 Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
-                try(Cursor c=resolver.query(children,fields,null,null,null)){
+                try(Cursor c=resolver.query(children,fields,null,null)){
                     if(c==null)throw new IOException();
                     while(c.moveToNext()){
                         checkpoint();
                         String child=c.getString(0), name=c.getString(1),mime=c.getString(2);
-                        if(Document.MIME_TYPE_DIR.equals(mime)){queue.add(child);continue;}
+                        if(Document.MIME_TYPE_DIR.equals(mime)){queue.add(new Folder(child,folder.key+Uri.encode(child)+"/",folder.label+"/"+(name==null?child:name)));continue;}
                         if(name==null)continue;
                         Formats format=Formats.detect(name,mime);if(format==null)continue;
                         Uri item=DocumentsContract.buildDocumentUriUsingTree(tree,child);
                         long size=c.isNull(3)?-1:c.getLong(3),modified=c.getLong(4);
                         File physical=DeviceScan.externalDocument(item,volumes);
                         if(physical!=null)promoteToFolder(physical,item,source);
-                        long id=link(item.toString(),source,name,format,size,modified);
+                        long id=link(item.toString(),source,name,format,size,modified,directory,label);
                         found.add(id);
                         if(found.size()%20==0)notifyUi("");
                     }

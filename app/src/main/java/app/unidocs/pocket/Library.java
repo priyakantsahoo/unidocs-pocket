@@ -18,7 +18,7 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,5);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,6);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
@@ -30,6 +30,34 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE members(id INTEGER REFERENCES docs ON DELETE CASCADE,folder TEXT COLLATE NOCASE REFERENCES folders(name) ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY KEY(id,folder))");
         createBulkIndexes(db);
         createTextArchive(db);
+        createInboxReview(db);
+    }
+    private void createInboxReview(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE docs ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0");
+        db.execSQL("ALTER TABLE docs ADD COLUMN directory TEXT NOT NULL DEFAULT ''");
+        db.execSQL("ALTER TABLE docs ADD COLUMN directory_label TEXT NOT NULL DEFAULT ''");
+        db.execSQL("CREATE TABLE excluded(directory TEXT PRIMARY KEY,label TEXT NOT NULL)");
+    }
+    // Folder keys end in a slash, so siblings with a shared name prefix stay independent.
+    static final String INCLUDED="NOT EXISTS (SELECT 1 FROM excluded e WHERE instr(d.directory,e.directory)=1)";
+    Set<String> exclusions(){
+        Set<String> keys=new HashSet<>();
+        try(Cursor c=query("SELECT directory FROM excluded")){while(c.moveToNext())keys.add(c.getString(0));}
+        return keys;
+    }
+    static boolean excluded(String directory,Set<String> exclusions){
+        for(String key:exclusions)if(directory.startsWith(key))return true;
+        return false;
+    }
+    void ignoreFolder(long document){
+        db().execSQL("INSERT OR IGNORE INTO excluded SELECT directory,directory_label FROM docs WHERE id=? AND directory<>''",new Object[]{document});
+    }
+    void reviewed(JSONArray ids)throws JSONException{
+        SQLiteDatabase db=db();db.beginTransaction();
+        try{
+            for(int i=0;i<ids.length();i++)db.execSQL("UPDATE docs SET reviewed=1 WHERE id=?",new Object[]{ids.getLong(i)});
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
     private void createTextArchive(SQLiteDatabase db){
         db.execSQL("CREATE TABLE archived_text(id INTEGER PRIMARY KEY,item TEXT NOT NULL,name TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL)");
@@ -60,6 +88,10 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("UPDATE docs SET modified=0 WHERE tree IS NULL AND hash IS NOT NULL");
             db.execSQL("UPDATE docs SET saved=NULL WHERE format IN ('PDF','DOCX','XLSX','PPTX')");
         }
+        if(from<6 && to>=6){
+            createInboxReview(db);
+            db.execSQL("UPDATE docs SET reviewed=1");
+        }
     }
     boolean setFavorite(long id,boolean favorite){
         ContentValues values=new ContentValues();
@@ -84,8 +116,12 @@ final class Library extends SQLiteOpenHelper {
         try(Cursor c=query("SELECT id FROM docs WHERE "+column+"=?",value)){return c.moveToFirst()?c.getLong(0):-1;}
     }
     long insert(String item,String tree,String name,Formats format,long size,long modified,String hash){
+        return insert(item,tree,name,format,size,modified,hash,"","");
+    }
+    long insert(String item,String tree,String name,Formats format,long size,long modified,String hash,String directory,String directoryLabel){
         ContentValues v=new ContentValues();
         v.put("item",item);v.put("tree",tree);v.put("name",name);v.put("format",format.name());v.put("size",size);
+        v.put("directory",directory);v.put("directory_label",directoryLabel);
         v.put("modified",modified);v.put("added",System.currentTimeMillis());v.put("hash",hash);
         SQLiteDatabase db=db();db.beginTransaction();
         try{
@@ -136,10 +172,15 @@ final class Library extends SQLiteOpenHelper {
         state.put("sort",context.getSharedPreferences("ui",0).getString("documentSort","activity-desc"));
         state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
+        JSONArray ignored=new JSONArray();
+        try(Cursor c=query("SELECT directory,label FROM excluded ORDER BY label")){
+            while(c.moveToNext())ignored.put(new JSONObject().put("key",c.getString(0)).put("label",c.getString(1)));
+        }
+        state.put("excluded",ignored);
         Map<Long,JSONArray> memberships=new HashMap<>();
         try(Cursor c=query("SELECT id,folder FROM members ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
         JSONArray docs=new JSONArray();
-        try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree ORDER BY added DESC,id DESC")){
+        try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree WHERE "+INCLUDED+" ORDER BY added DESC,id DESC")){
             while(c.moveToNext()){
                 if(DeviceScan.SOURCE.equals(str(c,"tree"))&&!DeviceScan.active(context))continue;
                 long id=num(c,"id");JSONObject d=new JSONObject();
@@ -155,6 +196,7 @@ final class Library extends SQLiteOpenHelper {
                     .put("deleteLocation",str(c,"tree")==null?"Pocket inbox":DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):
                         str(c,"source")+" · "+DocumentsContract.getDocumentId(Uri.parse(str(c,"item"))))
                     .put("inbox",str(c,"tree")==null).put("stamp",num(c,"modified")).put("bytes",num(c,"size"))
+                    .put("reviewed",num(c,"reviewed")==1).put("directory",str(c,"directory")).put("directoryLabel",str(c,"directory_label"))
                     .put("favorite",num(c,"favorite")==1).put("lastOpened",num(c,"last_opened"))
                     .put("available",num(c,"available")==1);
                 docs.put(d);
@@ -168,6 +210,7 @@ final class Library extends SQLiteOpenHelper {
         SQLiteDatabase db=db();db.beginTransaction();
         try{
             db.delete("members","id=?",new String[]{Long.toString(id)});
+            if(folders.length()>0)db.execSQL("UPDATE docs SET reviewed=1 WHERE id=?",new Object[]{id});
             for(int i=0;i<folders.length();i++)db.execSQL("INSERT INTO members(id,folder) VALUES(?,?)",new Object[]{id,folders.getString(i)});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
@@ -180,6 +223,7 @@ final class Library extends SQLiteOpenHelper {
             if(create)db.execSQL("INSERT INTO folders(name) VALUES(?)",new Object[]{destination});
             for(int i=0;i<ids.length();i++){
                 String id=Long.toString(ids.getLong(i));
+                db.execSQL("UPDATE docs SET reviewed=1 WHERE id=?",new Object[]{id});
                 if(source.isEmpty())db.delete("members","id=?",new String[]{id});
                 else db.delete("members","id=? AND folder=?",new String[]{id,source});
                 db.execSQL("INSERT OR IGNORE INTO members(id,folder) VALUES(?,?)",new Object[]{id,destination});
@@ -201,7 +245,7 @@ final class Library extends SQLiteOpenHelper {
         while(tokens.find()&&terms.size()<24)terms.add("\""+tokens.group()+"*\"");
         JSONArray result=new JSONArray();if(terms.isEmpty())return result;
         String match=String.join(" ",terms);
-        try(Cursor c=query("SELECT docid,snippet(idx,'','',' … ',1,16) FROM idx WHERE idx MATCH ?",match)){
+        try(Cursor c=query("SELECT docid,snippet(idx,'','',' … ',1,16) FROM idx JOIN docs d ON d.id=idx.docid WHERE idx MATCH ? AND "+INCLUDED,match)){
             while(c.moveToNext())result.put(new JSONObject().put("id",c.getLong(0)).put("snippet",c.getString(1)));
         }
         return result;
