@@ -9,18 +9,21 @@ import android.os.*;
 import android.view.View;
 import android.webkit.*;
 import android.widget.Toast;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning;
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult;
 import org.json.*;
 import java.io.*;
 import java.util.*;
 
 public final class MainActivity extends Activity {
-    private static final int FILES=1,TREE=2,EXPORT=3,DEVICE_PERMISSION=4;
+    private static final int FILES=1,TREE=2,EXPORT=3,DEVICE_PERMISSION=4,SMART_SCAN=5;
     private static final String ORIGIN="https://pocket.invalid/";
     private WebView web;
     private Library lib;
     private Indexer indexer;
     private long exportId=-1;
-    private boolean systemHandoff,welcomeOnReturn;
+    private boolean systemHandoff,welcomeOnReturn,preparingScanner,resumed;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable refresh=()->{if(web!=null)web.evaluateJavascript("window.refreshPocket && refreshPocket()",null);};
     private final Indexer.Listener listener=message->main.post(()->{
@@ -72,7 +75,8 @@ public final class MainActivity extends Activity {
     private void welcome(){if(web!=null)web.evaluateJavascript("window.showPocketWelcome && showPocketWelcome()",null);}
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();welcomeOnReturn=!systemHandoff;}
     @Override protected void onStart(){super.onStart();if(welcomeOnReturn)welcome();}
-    @Override protected void onResume(){super.onResume();systemHandoff=false;welcomeOnReturn=false;Indexer.listener=listener;
+    @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onResume(){super.onResume();resumed=true;systemHandoff=false;welcomeOnReturn=false;Indexer.listener=listener;
         if(DeviceScan.selected(this)&&!DeviceScan.granted()){
             DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
         }
@@ -123,11 +127,53 @@ public final class MainActivity extends Activity {
             Indexer.notifyUi(saved+" saved"+(existing>0?" · "+existing+" already in Pocket":"")+(failed>0?" · "+failed+" unsupported or unreadable":""));
         });
     }
+    private void startSmartScan(){
+        if(preparingScanner)return;
+        preparingScanner=true;
+        GmsDocumentScannerOptions options=new GmsDocumentScannerOptions.Builder()
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setGalleryImportAllowed(false).build();
+        toast("Opening Smart Scan…");
+        GmsDocumentScanning.getClient(options).getStartScanIntent(this).addOnCompleteListener(task->{
+            preparingScanner=false;
+            if(isDestroyed()||isFinishing()||!resumed)return;
+            if(!task.isSuccessful()){
+                new AlertDialog.Builder(this).setTitle("Smart Scan unavailable")
+                    .setMessage("Smart Scan needs a supported phone with Google Play services. Connect once to download the scanner, then try again.")
+                    .setPositiveButton("OK",null).show();
+                return;
+            }
+            try{
+                systemHandoff=true;
+                startIntentSenderForResult(task.getResult(),SMART_SCAN,null,0,0,0);
+            }catch(IntentSender.SendIntentException e){systemHandoff=false;toast("Could not open Smart Scan. Try again.");}
+        });
+    }
+    private void saveScan(Intent data){
+        GmsDocumentScanningResult result=GmsDocumentScanningResult.fromActivityResultIntent(data);
+        if(result==null||result.getPdf()==null){toast("Smart Scan returned no PDF. Please scan again.");return;}
+        Uri pdf=result.getPdf().getUri();
+        long captured=System.currentTimeMillis();
+        String name="Scan "+new java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",Locale.ROOT).format(new Date(captured))+".pdf";
+        work(()->{
+            try(InputStream input=getContentResolver().openInputStream(pdf)){
+                indexer.importScan(name,input,captured);
+            }
+            new DuplicateReview(lib).updateFingerprints();
+            InboxProvider.notifyInbox(lib);
+        });
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==DEVICE_PERMISSION){
             if(DeviceScan.granted())enableDeviceScan();
             else toast("Device scan is off. You can still connect a folder or import files.");
+            return;
+        }
+        if(request==SMART_SCAN){
+            if(result==RESULT_OK&&data!=null)saveScan(data);
+            else if(result!=RESULT_CANCELED)toast("Smart Scan could not finish. Please try again.");
             return;
         }
         if(result!=RESULT_OK||data==null)return;
@@ -226,6 +272,12 @@ public final class MainActivity extends Activity {
                 else if("stop".equals(action)){
                     DeviceScan.select(MainActivity.this,false);work(()->{DeviceScan.forget(lib);AutoIndexJob.configure(lib);Indexer.notifyUi("Device scan stopped and its index removed");});
                 }
+            });
+        }
+        @JavascriptInterface public void smartScan(){runOnUiThread(MainActivity.this::startSmartScan);}
+        @JavascriptInterface public void retryOcr(long id){
+            work(()->{
+                if(lib.retryScan(id)){indexer.index(id);InboxProvider.notifyInbox(lib);}
             });
         }
         @JavascriptInterface public void refreshSources(){work(()->{indexer.resume();indexer.refresh();Indexer.notifyUi("Library refreshed");});}

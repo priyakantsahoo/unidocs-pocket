@@ -7,8 +7,8 @@ android {
         applicationId 'app.unidocs.pocket'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.1.8'
+        versionCode 10
+        versionName '0.1.9'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -18,6 +18,8 @@ android {
     packaging { resources.excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF'] }
 }
 dependencies {
+    implementation 'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0'
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     testImplementation 'junit:junit:4.13.2'

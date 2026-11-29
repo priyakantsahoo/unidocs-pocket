@@ -18,7 +18,7 @@ import java.util.zip.ZipFile;
 
 final class Extractor {
     static final long MAX_FILE = 64L * 1024 * 1024;
-    private static final int MAX_TEXT = 1_000_000;
+    static final int MAX_TEXT = 1_000_000;
     static final class Result {
         final String text, coverage;
         long saved,created;

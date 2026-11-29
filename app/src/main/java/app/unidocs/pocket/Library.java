@@ -18,11 +18,11 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,8);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,9);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',suggestion TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1,favorite INTEGER NOT NULL DEFAULT 0,last_opened INTEGER NOT NULL DEFAULT 0,saved INTEGER DEFAULT 0,created INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',suggestion TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1,favorite INTEGER NOT NULL DEFAULT 0,last_opened INTEGER NOT NULL DEFAULT 0,saved INTEGER DEFAULT 0,created INTEGER NOT NULL DEFAULT 0,scan INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX inbox_hash ON docs(hash)");
         db.execSQL("CREATE VIRTUAL TABLE idx USING fts4(name,body,label,tokenize=unicode61)");
         db.execSQL("CREATE TRIGGER clear_index AFTER DELETE ON docs BEGIN DELETE FROM idx WHERE docid=old.id; END");
@@ -105,6 +105,7 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("UPDATE docs SET rules=0,reason=''");
         }
         if(from<8 && to>=8)createFingerprints(db);
+        if(from<9 && to>=9)db.execSQL("ALTER TABLE docs ADD COLUMN scan INTEGER NOT NULL DEFAULT 0");
     }
     boolean setFavorite(long id,boolean favorite){
         ContentValues values=new ContentValues();
@@ -142,6 +143,11 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("INSERT INTO idx(docid,name,body,label) VALUES(?,?,'','')",new Object[]{id,name});
             db.setTransactionSuccessful();return id;
         }finally{db.endTransaction();}
+    }
+    boolean retryScan(long id){
+        ContentValues values=new ContentValues();
+        values.put("coverage","Queued");
+        return db().update("docs",values,"id=? AND scan=1 AND coverage LIKE '%retry OCR%'",new String[]{Long.toString(id)})==1;
     }
     void saveDates(long id,Extractor.Result result){
         db().execSQL("UPDATE docs SET saved=?,created=? WHERE id=?",new Object[]{result.saved,result.created,id});

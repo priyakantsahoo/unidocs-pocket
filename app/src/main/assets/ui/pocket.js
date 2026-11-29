@@ -1,6 +1,7 @@
 "use strict";
 
 const paths = {
+  camera:'<path d="M3 8h4l1.5-3h7L17 8h4v12H3z"/><circle cx="12" cy="13" r="3.5"/>',
   inbox:'<path fill="#d4ecec" d="m3 14 2.8-5.2h12.4L21 14v4a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 18z"/><path fill="#fff" d="M7 13.7V4.9c0-.8.6-1.4 1.4-1.4H15l2 2v8.2"/><path d="M10 7h4m-4 3h4"/><path fill="#b8dcdd" d="M3 14h5l1.5 2h5l1.5-2h5v4a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 18z"/>',
   favorites:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>',
   sort:'<path d="M4 5h15M4 10h11M4 15h7m7-5v10m-3-3 3 3 3-3"/>',
@@ -200,7 +201,7 @@ function render(){
     const d=doc(route.id);
     if(!d){tab('Library');return;}
     const date=fileDate(d);
-    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+linkedCopies(d)+'<dl class="facts">'+[...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],...(d.label&&d.classificationReason?[['Why this label',d.classificationReason]]:[]),['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
+    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+linkedCopies(d)+'<dl class="facts">'+[...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],...(d.label&&d.classificationReason?[['Why this label',d.classificationReason]]:[]),['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+(d.coverage.includes('retry OCR')?button('retryOcr','Retry text recognition',d.id,'link'):'')+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
   } else if(p==='Selection'){renderSelection();
   } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
   else {
@@ -278,10 +279,12 @@ const actions={
   menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+(copyGroup(id)?option('chooseCopy','folders','Manage identical copies','Choose a copy to keep',id):'')+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
-  add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),
+  add:()=>modal('Add documents','<div class="stack">'+option('smartScan','camera','Smart Scan','Capture pages and save a searchable scan in Pocket')+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),
   deviceInfo,enableDevice:()=>{close();Pocket.deviceScan('enable');},
   stopAsk:()=>modal('Stop device scanning?','<p class="fine">Pocket will remove entries found only by the device scan, including their text index and folder assignments. Your files, connected folders and inbox copies stay on the phone.</p>'+button('stopDevice','Stop and remove index','','btn full')),
   stopDevice:()=>{close();Pocket.deviceScan('stop');},systemAccess:()=>{close();Pocket.deviceScan('settings');},
+  smartScan:()=>{close();Pocket.smartScan();},
+  retryOcr:id=>{Pocket.retryOcr(Number(id));toast('Recognizing text…');},
   sources,tree:()=>{close();Pocket.picker(true);},pick:()=>{close();Pocket.picker(false);},refresh:()=>{close();Pocket.refreshSources();toast('Scanning connected folders…');}
 };
 let deleting=false;

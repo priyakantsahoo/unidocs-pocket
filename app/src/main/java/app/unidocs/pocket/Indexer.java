@@ -52,6 +52,12 @@ final class Indexer {
         return 0;
     }
     String importStream(String name,Formats format,InputStream in,long modified)throws Exception{
+        return storeImport(name,format,in,modified,false);
+    }
+    void importScan(String name,InputStream in,long captured)throws Exception{
+        storeImport(name,Formats.PDF,in,captured,true);
+    }
+    private String storeImport(String name,Formats format,InputStream in,long modified,boolean scan)throws Exception{
         String key=UUID.randomUUID().toString();
         File file=lib.file(key);boolean saved=false;
         try{
@@ -62,10 +68,24 @@ final class Indexer {
             long existing=lib.idFor("hash",hex.toString());
             if(existing!=-1){
                 if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,existing});
+                if(scan){
+                    lib.db().execSQL("UPDATE docs SET scan=1,coverage='Queued' WHERE id=? AND scan=0",new Object[]{existing});
+                    index(existing);
+                    notifyUi("Scan already saved in Pocket");
+                }
                 return "Already in Pocket";
             }
-            long id=lib.insert(key,null,name,format,size,modified,hex.toString());
-            saved=true;notifyUi("");index(id);return "Saved to Pocket";
+            long id;
+            lib.db().beginTransaction();
+            try{
+                id=lib.insert(key,null,name,format,size,modified,hex.toString());
+                if(scan)lib.db().execSQL("UPDATE docs SET scan=1 WHERE id=?",new Object[]{id});
+                lib.db().setTransactionSuccessful();
+            }finally{lib.db().endTransaction();}
+            saved=true;
+            notifyUi(scan?"Scan saved. Recognizing text…":"");
+            index(id);
+            return "Saved to Pocket";
         }finally{if(!saved)file.delete();}
     }
     void index(long id){index(id,false);}
@@ -76,7 +96,10 @@ final class Indexer {
             String name=Library.str(c,"name"), item=Library.str(c,"item");
             Formats format=Formats.valueOf(Library.str(c,"format"));
             Extractor.Result result;
-            if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
+            if(Library.num(c,"scan")==1&&!datesOnly){
+                result=ScanOcr.read(lib.file(item));
+                result.created=Library.num(c,"modified");
+            }else if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
             else{
                 File file;
                 if(Library.str(c,"tree")==null)file=lib.file(item);
@@ -91,7 +114,8 @@ final class Indexer {
             }
             if(datesOnly){lib.saveDates(id,result);return;}
             lib.indexed(id,name,result,Classifier.classify(name,result.text));
-        }catch(Exception e){
+        }catch(java.util.concurrent.CancellationException interrupted){throw interrupted;}
+        catch(Exception e){
             if(datesOnly)return;
             try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),Classifier.classify(Library.str(c,"name"),""));}
         }finally{if(temporary!=null)temporary.delete();}

@@ -12,6 +12,12 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
 
+## Smart Scan
+
+Tap **+ → Smart Scan**, point the camera at a page, and review the detected corners. Use the scanner preview to adjust the crop, rotate, choose a document filter, add pages or reorder them. Finish the scan to save one dated PDF in the Pocket inbox. The scanner uses Google Play services, which may download its scanner module on first use. Capture and text recognition run on the phone.
+
+Pocket recognizes printed Latin-script text from the saved pages in the background. Search and classification use the recognized text. Document details show search coverage and offer **Retry text recognition** after a processing error. The exported PDF preserves the scanned page images. The OCR text lives in Pocket’s local search index.
+
 ## Smart Inbox and duplicate review
 
 Tap the **Smart Inbox** tray icon in the Library header to review newly discovered documents by source folder. The badge shows how many documents are waiting. Long-press a document, select others, and choose **Mark reviewed** or **Move to folder**. Filing a document also marks it reviewed.
@@ -59,7 +65,7 @@ SQLite FTS4 indexes filenames, confirmed or automatic labels and extractable tex
 
 Pocket skips plain-text files, including .txt system logs. Updating removes their previous catalog and search entries. Previously imported TXT copies can still be read from **Android Files → Unidocs Pocket**.
 
-Indexing runs on a background worker. It limits extraction to 64 MiB files, 4 MiB HTML inputs, and one million characters per document. Coverage appears in document details. Scans with no text layer require OCR, which is outside this build.
+Indexing runs on a background worker. It limits extraction to 64 MiB files, 4 MiB HTML inputs, and one million characters per document. Coverage appears in document details. Camera PDFs created with Smart Scan use on-device OCR. Other imported image-only PDFs receive filename coverage.
 
 ## Build and verify
 
