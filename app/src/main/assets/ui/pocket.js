@@ -53,13 +53,14 @@ function documentActions(id){
     iconButton('share','share','Share',id,'doc-action')+starButton(doc(id),'doc-action')+'</div>';
 }
 function fileDate(d){
-  const day=new Date(d.added||Date.now()-(d.id-1)*86400000);
+  const day=new Date(d.documentDate);
+  if(!(d.documentDate>0)||!Number.isFinite(day.getTime()))return '';
   return day.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
 }
 const sortFields={
   activity:{label:'New, then last opened',initial:'desc'},
   name:{label:'Name',asc:'A to Z',desc:'Z to A',initial:'asc'},
-  date:{label:'Date added',asc:'Oldest first',desc:'Newest first',initial:'desc'},
+  date:{label:'Document date',asc:'Oldest first',desc:'Newest first',initial:'desc'},
   size:{label:'Size',asc:'Smallest first',desc:'Largest first',initial:'desc'},
   type:{label:'Type',asc:'A to Z',desc:'Z to A',initial:'asc'}
 };
@@ -69,6 +70,11 @@ function sortPreference(){
   if(!Object.prototype.hasOwnProperty.call(sortFields,key)||!['asc','desc'].includes(direction))return {key:'activity',direction:'desc'};
   return {key,direction};
 }
+function compareDates(a,b,direction){
+  const knownA=a.documentDate>0,knownB=b.documentDate>0;
+  if(knownA!==knownB)return knownA?-1:1;
+  return knownA?direction*(a.documentDate-b.documentDate):0;
+}
 function sortedDocuments(documents){
   const {key,direction}=sortPreference();
   const factor=direction==='asc'?1:-1;
@@ -76,14 +82,14 @@ function sortedDocuments(documents){
     let difference;
     if(key==='activity'){
       if(Boolean(a.lastOpened)!==Boolean(b.lastOpened))return a.lastOpened?1:-1;
-      return (b.lastOpened||0)-(a.lastOpened||0)||b.added-a.added||b.id-a.id;
+      return (b.lastOpened||0)-(a.lastOpened||0)||compareDates(a,b,-1)||collator.compare(a.name,b.name)||a.id-b.id;
     }
     if(key==='size'){
       const unknownA=a.bytes==null||a.bytes<0,unknownB=b.bytes==null||b.bytes<0;
       if(unknownA!==unknownB)return unknownA?1:-1;
       difference=unknownA?0:a.bytes-b.bytes;
     }else if(key==='date'){
-      difference=a.added-b.added||a.id-b.id;
+      return compareDates(a,b,factor)||collator.compare(a.name,b.name)||a.id-b.id;
     }else{
       difference=collator.compare(a[key],b[key]);
     }
@@ -134,7 +140,8 @@ function rows(items,query='',limit=items.length){
 }
 function documentRow(d,query){
   const inText=query && d.snippet;
-  return '<div class="row" data-document="'+d.id+'"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(fileDate(d))+' · '+esc(d.size)+(d.label?' · '+esc(d.label):'')+(d.available?'':' · Unavailable')+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+starButton(d,'round')+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
+  const metadata=[fileDate(d),d.size,d.label,d.available?'':'Unavailable'].filter(Boolean).join(' · ');
+  return '<div class="row" data-document="'+d.id+'"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(metadata)+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+starButton(d,'round')+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
 }
 
 function tiles(){
@@ -184,7 +191,8 @@ function render(){
   } else if(p==='Detail'){
     const d=doc(route.id);
     if(!d){tab('Library');return;}
-    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+'<dl class="facts">'+[['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
+    const date=fileDate(d);
+    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+'<dl class="facts">'+[...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
   } else if(p==='Selection'){renderSelection();
   } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
   else {

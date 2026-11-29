@@ -37,7 +37,7 @@ public final class InboxProvider extends DocumentsProvider {
             row.put(Document.COLUMN_DISPLAY_NAME,Library.str(doc,"name"));
             boolean archived="TXT".equals(Library.str(doc,"format"));
             row.put(Document.COLUMN_MIME_TYPE,archived?"text/plain":Formats.valueOf(Library.str(doc,"format")).mime);
-            row.put(Document.COLUMN_SIZE,Library.num(doc,"size"));row.put(Document.COLUMN_LAST_MODIFIED,Library.num(doc,"modified"));
+            row.put(Document.COLUMN_SIZE,Library.num(doc,"size"));long modified=Library.num(doc,"modified");row.put(Document.COLUMN_LAST_MODIFIED,modified>0?modified:null);
             row.put(Document.COLUMN_FLAGS,!archived&&Library.str(doc,"tree")==null?Document.FLAG_SUPPORTS_WRITE:0);
         }
         add(cursor,row);

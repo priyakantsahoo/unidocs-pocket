@@ -21,6 +21,7 @@ final class Extractor {
     private static final int MAX_TEXT = 1_000_000;
     static final class Result {
         final String text, coverage;
+        long saved,created;
         Result(String text,String coverage){this.text=text;this.coverage=coverage;}
     }
     private static final class Limit extends IOException {}
@@ -33,10 +34,11 @@ final class Extractor {
         }
         public void flush(){} public void close(){}
     }
-    static Result read(Context context,Formats format,File file){
+    static Result read(Context context,Formats format,File file,boolean datesOnly){
         if(file.length()>MAX_FILE)return new Result("","Filename only · over 64 MB");
         Output out=new Output();
         String coverage="Filename and text";
+        Result dates=new Result("","");
         try {
             switch(format){
                 case PDF:
@@ -44,14 +46,25 @@ final class Extractor {
                     MemoryUsageSetting memory=MemoryUsageSetting.setupMixed(16L<<20);
                     memory.setTempDir(context.getCacheDir());
                     try(PDDocument pdf=PDDocument.load(file,memory)){
-                        if(!pdf.getCurrentAccessPermission().canExtractContent())return new Result("","Filename only · protected PDF");
+                        com.tom_roush.pdfbox.pdmodel.PDDocumentInformation info=pdf.getDocumentInformation();
+                        Calendar saved=info.getModificationDate(),created=info.getCreationDate();
+                        dates.saved=saved==null?0:saved.getTimeInMillis();
+                        dates.created=created==null?0:created.getTimeInMillis();
+                        if(datesOnly)return dates;
+                        if(!pdf.getCurrentAccessPermission().canExtractContent()){coverage="Filename only · protected PDF";break;}
                         PDFTextStripper stripper=new PDFTextStripper();
                         stripper.setEndPage(300);
                         stripper.writeText(pdf,out);
                         if(pdf.getNumberOfPages()>300)coverage="Partial text · first 300 pages";
                     }
                     break;
-                case DOCX: case XLSX: case PPTX: office(file,format,out);break;
+                case DOCX: case XLSX: case PPTX:
+                    try(ZipFile zip=new ZipFile(file)){
+                        officeDates(zip,dates);
+                        if(datesOnly)return dates;
+                        office(zip,format,out);
+                    }
+                    break;
                 case HTML:
                     if(file.length()>4L<<20)return new Result("","Filename only · large HTML");
                     out.write(Jsoup.parse(file,null,"").text());break;
@@ -61,9 +74,11 @@ final class Extractor {
                 default: return new Result("","Filename only · legacy Office");
             }
         } catch(Limit e){coverage="Partial text · index limit";}
-        catch(Exception e){return new Result("","Filename only · unavailable or protected text");}
+        catch(Exception e){out.text.setLength(0);coverage="Filename only · unavailable or protected text";}
         String text=out.text.toString().replace('\u0000',' ').trim();
-        return new Result(text,text.isEmpty()?"Filename only · no readable text":coverage);
+        Result result=new Result(text,text.isEmpty()&&coverage.equals("Filename and text")?"Filename only · no readable text":coverage);
+        result.saved=dates.saved;result.created=dates.created;
+        return result;
     }
     private static Reader textReader(File file)throws IOException{
         BufferedInputStream in=new BufferedInputStream(new FileInputStream(file));
@@ -78,37 +93,56 @@ final class Extractor {
         if(format==Formats.PPTX)return path.matches("ppt/(slides/slide|notesSlides/notesSlide)[0-9]+\\.xml");
         return path.equals("xl/sharedStrings.xml")||path.matches("xl/worksheets/sheet[0-9]+\\.xml");
     }
-    private static void office(File file,Formats format,Output out)throws Exception{
-        try(ZipFile zip=new ZipFile(file)){
-            long budget=MAX_FILE;
-            Enumeration<? extends ZipEntry> entries=zip.entries();
-            while(entries.hasMoreElements()){
-                ZipEntry entry=entries.nextElement();
-                if(!include(entry.getName(),format))continue;
-                if(entry.getSize()<0 || entry.getSize()>budget)throw new Limit();
-                budget-=entry.getSize();
-                try(InputStream in=zip.getInputStream(entry)){
-                    XmlPullParser xml=Xml.newPullParser();
-                    xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);
-                    xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
-                    xml.setInput(in,null);
-                    boolean inText=false,sharedCell=false;
-                    for(int event=xml.getEventType();event!=XmlPullParser.END_DOCUMENT;event=xml.nextToken()){
-                        if(event==XmlPullParser.DOCDECL)throw new IOException("Unexpected XML declaration");
-                        String tag=xml.getName();
-                        if(event==XmlPullParser.START_TAG){
-                            if("c".equals(tag))sharedCell="s".equals(xml.getAttributeValue(null,"t"));
-                            inText="t".equals(tag)||("v".equals(tag)&&!sharedCell);
-                            if("tab".equals(tag)||"br".equals(tag))out.write(" ");
-                        }else if((event==XmlPullParser.TEXT||event==XmlPullParser.CDSECT||event==XmlPullParser.ENTITY_REF)&&inText)out.write(xml.getText());
-                        else if(event==XmlPullParser.END_TAG){
-                            inText=false;
-                            if("p".equals(tag)||"si".equals(tag)||"c".equals(tag))out.write(" ");
-                        }
+    private static void officeDates(ZipFile zip,Result dates){
+        ZipEntry core=zip.getEntry("docProps/core.xml");
+        if(core==null||core.getSize()<0||core.getSize()>65536)return;
+        try(InputStream in=zip.getInputStream(core)){
+            XmlPullParser xml=Xml.newPullParser();
+            xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);
+            xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
+            xml.setInput(in,null);
+            for(int event=xml.nextToken();event!=XmlPullParser.END_DOCUMENT;event=xml.nextToken()){
+                if(event==XmlPullParser.DOCDECL)return;
+                if(event!=XmlPullParser.START_TAG||!"http://purl.org/dc/terms/".equals(xml.getNamespace()))continue;
+                String tag=xml.getName();
+                if(!"modified".equals(tag)&&!"created".equals(tag))continue;
+                String value=xml.nextText().trim();
+                try{
+                    long time=java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli();
+                    if("modified".equals(tag))dates.saved=time;else dates.created=time;
+                }catch(java.time.DateTimeException ignored){/* Optional property has no usable timestamp. */}
+            }
+        }catch(Exception ignored){/* Malformed properties must not prevent content indexing. */}
+    }
+    private static void office(ZipFile zip,Formats format,Output out)throws Exception{
+        long budget=MAX_FILE;
+        Enumeration<? extends ZipEntry> entries=zip.entries();
+        while(entries.hasMoreElements()){
+            ZipEntry entry=entries.nextElement();
+            if(!include(entry.getName(),format))continue;
+            if(entry.getSize()<0 || entry.getSize()>budget)throw new Limit();
+            budget-=entry.getSize();
+            try(InputStream in=zip.getInputStream(entry)){
+                XmlPullParser xml=Xml.newPullParser();
+                xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);
+                xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false);
+                xml.setInput(in,null);
+                boolean inText=false,sharedCell=false;
+                for(int event=xml.getEventType();event!=XmlPullParser.END_DOCUMENT;event=xml.nextToken()){
+                    if(event==XmlPullParser.DOCDECL)throw new IOException("Unexpected XML declaration");
+                    String tag=xml.getName();
+                    if(event==XmlPullParser.START_TAG){
+                        if("c".equals(tag))sharedCell="s".equals(xml.getAttributeValue(null,"t"));
+                        inText="t".equals(tag)||("v".equals(tag)&&!sharedCell);
+                        if("tab".equals(tag)||"br".equals(tag))out.write(" ");
+                    }else if((event==XmlPullParser.TEXT||event==XmlPullParser.CDSECT||event==XmlPullParser.ENTITY_REF)&&inText)out.write(xml.getText());
+                    else if(event==XmlPullParser.END_TAG){
+                        inText=false;
+                        if("p".equals(tag)||"si".equals(tag)||"c".equals(tag))out.write(" ");
                     }
                 }
-                out.write("\n");
             }
+            out.write("\n");
         }
     }
 }

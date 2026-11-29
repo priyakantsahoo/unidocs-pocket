@@ -18,11 +18,11 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,4);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,5);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1,favorite INTEGER NOT NULL DEFAULT 0,last_opened INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1,favorite INTEGER NOT NULL DEFAULT 0,last_opened INTEGER NOT NULL DEFAULT 0,saved INTEGER DEFAULT 0,created INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX inbox_hash ON docs(hash)");
         db.execSQL("CREATE VIRTUAL TABLE idx USING fts4(name,body,label,tokenize=unicode61)");
         db.execSQL("CREATE TRIGGER clear_index AFTER DELETE ON docs BEGIN DELETE FROM idx WHERE docid=old.id; END");
@@ -52,6 +52,13 @@ final class Library extends SQLiteOpenHelper {
         if(from<4 && to>=4){
             db.execSQL("ALTER TABLE docs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0");
             db.execSQL("ALTER TABLE docs ADD COLUMN last_opened INTEGER NOT NULL DEFAULT 0");
+        }
+        if(from<5 && to>=5){
+            db.execSQL("ALTER TABLE docs ADD COLUMN saved INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE docs ADD COLUMN created INTEGER NOT NULL DEFAULT 0");
+            // Older immutable inbox imports stored the time of copying in modified.
+            db.execSQL("UPDATE docs SET modified=0 WHERE tree IS NULL AND hash IS NOT NULL");
+            db.execSQL("UPDATE docs SET saved=NULL WHERE format IN ('PDF','DOCX','XLSX','PPTX')");
         }
     }
     boolean setFavorite(long id,boolean favorite){
@@ -87,9 +94,13 @@ final class Library extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return id;
         }finally{db.endTransaction();}
     }
+    void saveDates(long id,Extractor.Result result){
+        db().execSQL("UPDATE docs SET saved=?,created=? WHERE id=?",new Object[]{result.saved,result.created,id});
+    }
     void indexed(long id,String name,Extractor.Result result,String[] label){
         SQLiteDatabase db=db();db.beginTransaction();
         try{
+            saveDates(id,result);
             db.execSQL("UPDATE docs SET rules=1,coverage=?,label=?,reason=? WHERE id=?",new Object[]{result.coverage,label[0],label[1],id});
             db.execSQL("UPDATE idx SET name=?,body=?,label=? WHERE docid=?",new Object[]{name,result.text,effectiveLabels(id),id});
             db.setTransactionSuccessful();
@@ -133,6 +144,9 @@ final class Library extends SQLiteOpenHelper {
                 if(DeviceScan.SOURCE.equals(str(c,"tree"))&&!DeviceScan.active(context))continue;
                 long id=num(c,"id");JSONObject d=new JSONObject();
                 String label=str(c,"override")==null?str(c,"label"):str(c,"override");
+                long saved=num(c,"saved"),created=num(c,"created"),modified=num(c,"modified");
+                d.put("documentDate",saved>0?saved:created>0?created:Math.max(0,modified))
+                    .put("dateKind",saved>0?"Last saved":created>0?"Created":"File modified");
                 d.put("id",id).put("name",str(c,"name")).put("type",Formats.valueOf(str(c,"format")).family)
                     .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size"))).put("added",num(c,"added"))
                     .put("source",DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):str(c,"source")).put("folders",memberships.getOrDefault(id,new JSONArray()))

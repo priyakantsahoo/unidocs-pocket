@@ -129,6 +129,79 @@ public class LibraryFlowTest {
         }
         return bytes.toByteArray();
     }
+    @Test public void datesUseOriginalMetadataAndRecoverOldInboxDates()throws Exception{
+        long created=java.time.Instant.parse("2014-04-05T12:00:00Z").toEpochMilli();
+        long saved=java.time.Instant.parse("2018-04-05T12:00:00Z").toEpochMilli();
+        String props="<core xmlns:t='http://purl.org/dc/terms/'><t:created>2014-04-05T12:00:00Z</t:created>";
+        byte[] office=archive("docProps/core.xml",props+"<t:modified>2018-04-05T17:30:00+05:30</t:modified></core>");
+        indexer.importStream("memo.docx",Formats.DOCX,new ByteArrayInputStream(office),saved+100000);
+        JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals(saved,doc.getLong("documentDate"));
+        assertEquals("Last saved",doc.getString("dateKind"));
+        long id=doc.getLong("id");
+        lib.setFavorite(id,true);
+        lib.db().execSQL("UPDATE docs SET saved=NULL,created=0,modified=0 WHERE id=?",new Object[]{id});
+        indexer.resume();
+        doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals(saved,doc.getLong("documentDate"));
+        assertTrue(doc.getBoolean("favorite"));
+        indexer.importStream("slides.pptx",Formats.PPTX,new ByteArrayInputStream(archive("docProps/core.xml",props+"<t:modified>broken</t:modified></core>")));
+        doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals("Created",doc.getString("dateKind"));
+        assertEquals(created,doc.getLong("documentDate"));
+
+        byte[] note="field notes".getBytes(StandardCharsets.UTF_8);
+        indexer.importStream("note.md",Formats.MD,new ByteArrayInputStream(note));
+        assertEquals(0,lib.snapshot().getJSONArray("docs").getJSONObject(0).getLong("documentDate"));
+        assertEquals("Already in Pocket",indexer.importStream("note.md",Formats.MD,new ByteArrayInputStream(note),saved));
+        doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals(saved,doc.getLong("documentDate"));
+        assertEquals("File modified",doc.getString("dateKind"));
+    }
+
+    @Test public void importReadsDateFromAndroidDocumentProvider()throws Exception{
+        Robolectric.setupContentProvider(InboxProvider.class);
+        long modified=1456789012000L;
+        String item=java.util.UUID.randomUUID().toString();
+        byte[] note="dated provider note".getBytes(StandardCharsets.UTF_8);
+        java.nio.file.Files.write(lib.file(item).toPath(),note);
+        long source=lib.insert(item,null,"original.md",Formats.MD,note.length,modified,null);
+        android.net.Uri uri=android.provider.DocumentsContract.buildDocumentUri(InboxProvider.AUTH,Long.toString(source));
+        assertEquals("Saved to Pocket",indexer.importFile(uri));
+        JSONObject copied=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertNotEquals(source,copied.getLong("id"));
+        assertEquals(modified,copied.getLong("documentDate"));
+        assertEquals("File modified",copied.getString("dateKind"));
+    }
+
+    @Test public void pdfSaveDateSurvivesCopying()throws Exception{
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context);
+        java.util.Calendar saved=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        saved.setTimeInMillis(1500000000000L);
+        try(InputStream in=getClass().getResourceAsStream("/attachment.pdf");
+            com.tom_roush.pdfbox.pdmodel.PDDocument pdf=com.tom_roush.pdfbox.pdmodel.PDDocument.load(in)){
+            pdf.getDocumentInformation().setModificationDate(saved);
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            pdf.save(bytes);
+            indexer.importStream("old.pdf",Formats.PDF,new ByteArrayInputStream(bytes.toByteArray()),System.currentTimeMillis());
+        }
+        JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals(saved.getTimeInMillis(),doc.getLong("documentDate"));
+        assertEquals(1,lib.search("lantern").length());
+    }
+
+    @Test public void upgradeClearsOnlySyntheticCopyTimes(){
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.create(null)){
+            old.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY,format TEXT,modified INTEGER,tree TEXT,hash TEXT)");
+            old.execSQL("INSERT INTO docs VALUES(1,'PDF',101,NULL,'digest'),(2,'MD',102,'folder',NULL),(3,'DOCX',103,NULL,NULL)");
+            lib.onUpgrade(old,4,5);
+            try(android.database.Cursor c=old.rawQuery("SELECT modified,saved FROM docs ORDER BY id",null)){
+                assertTrue(c.moveToNext());assertEquals(0,c.getLong(0));assertTrue(c.isNull(1));
+                assertTrue(c.moveToNext());assertEquals(102,c.getLong(0));assertFalse(c.isNull(1));
+                assertTrue(c.moveToNext());assertEquals(103,c.getLong(0));assertTrue(c.isNull(1));
+            }
+        }
+    }
     @Test public void searchableContentAcrossOfficeAndTextFormats()throws Exception{
         Object[][] files={
             {Formats.DOCX,archive("word/document.xml","<w:document xmlns:w='urn:w'><w:p><w:t>amber binder</w:t></w:p></w:document>"),"amber"},

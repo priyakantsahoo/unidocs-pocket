@@ -16,9 +16,11 @@ Pocket checks connected folders and device scanning sources when the app returns
 
 Tap a star beside a document to add it to **Favorites**. Tap the filled star to remove it. Favorites and opening history are stored on this phone.
 
-The default order shows documents you have yet to open in Pocket, newest addition first, followed by opened documents, most recently opened first. Opening history starts with this update, when you choose a viewer from **Open**. The library preview makes room for both groups.
+The default order shows documents you have yet to open in Pocket, newest document date first, followed by opened documents, most recently opened first. Pocket records an opening when you choose a viewer from **Open**. The library preview makes room for both groups.
 
-Use the sort control above a document list to order by name, date added, file size or document type, in either direction. Pocket remembers this choice across lists and launches. Recently Added still contains the five most recent additions.
+Use the sort control above a document list to order by name, document date, file size or document type, in either direction. Pocket remembers this choice across lists and launches. Recently Added contains the five most recent additions to Pocket.
+
+Document dates use the embedded last-save timestamp in PDF, DOCX, XLSX and PPTX files, then their embedded creation timestamp, then the source file’s last-modified time. Details show which date supplied the value. Pocket omits missing dates from lists and details. Undated files sort after dated files in either direction. After an upgrade, Pocket checks existing accessible files in the background. For older inbox copies without an embedded date, importing the original again can supply a missing source timestamp.
 
 Press and hold a document or choose **Select documents** from a file’s menu. The pressed file starts selected. Check individual files or use **Select all**. **Move to folder** accepts an existing or new Pocket folder. From within a folder it preserves unrelated memberships. From the library, search or a category it assigns the destination as the only Pocket folder. File storage locations stay the same.
 
@@ -34,7 +36,7 @@ Android grants broad read/write access through this setting. Automatic scans rea
 
 SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.5 |
+| File format | Content search in 0.1.6 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

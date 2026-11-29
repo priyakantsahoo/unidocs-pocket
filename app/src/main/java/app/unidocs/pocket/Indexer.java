@@ -31,13 +31,27 @@ final class Indexer {
     String importFile(Uri uri)throws Exception{
         if(!"content".equals(uri.getScheme()))throw new IOException("Choose a document from the system picker");
         String name=null;
-        try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
+        try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
         if(name==null)name="Document";
         Formats format=Formats.detect(name,resolver.getType(uri));
         if(format==null)throw new IOException("Unsupported file type");
-        try(InputStream in=resolver.openInputStream(uri)){return importStream(name,format,in);}
+        try(InputStream in=resolver.openInputStream(uri)){return importStream(name,format,in,sourceModified(uri));}
     }
     String importStream(String name,Formats format,InputStream in)throws Exception{
+        return importStream(name,format,in,0);
+    }
+    private long sourceModified(Uri uri){
+        try(Cursor c=resolver.query(uri,null,null,null)){
+            if(c!=null&&c.moveToFirst()){
+                int ms=c.getColumnIndex(Document.COLUMN_LAST_MODIFIED);
+                if(ms>=0&&!c.isNull(ms)&&c.getLong(ms)>0)return c.getLong(ms);
+                int seconds=c.getColumnIndex(android.provider.MediaStore.MediaColumns.DATE_MODIFIED);
+                if(seconds>=0&&!c.isNull(seconds)&&c.getLong(seconds)>0)return Math.multiplyExact(c.getLong(seconds),1000L);
+            }
+        }catch(RuntimeException ignored){/* Some share providers expose only a filename. */}
+        return 0;
+    }
+    String importStream(String name,Formats format,InputStream in,long modified)throws Exception{
         String key=UUID.randomUUID().toString();
         File file=lib.file(key);boolean saved=false;
         try{
@@ -45,12 +59,17 @@ final class Indexer {
             try(OutputStream out=new FileOutputStream(file)){size=copy(in,out,Long.MAX_VALUE,sha);}
             StringBuilder hex=new StringBuilder();
             for(byte b:sha.digest())hex.append(String.format(Locale.ROOT,"%02x",b));
-            if(lib.idFor("hash",hex.toString())!=-1)return "Already in Pocket";
-            long id=lib.insert(key,null,name,format,size,System.currentTimeMillis(),hex.toString());
+            long existing=lib.idFor("hash",hex.toString());
+            if(existing!=-1){
+                if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,existing});
+                return "Already in Pocket";
+            }
+            long id=lib.insert(key,null,name,format,size,modified,hex.toString());
             saved=true;notifyUi("");index(id);return "Saved to Pocket";
         }finally{if(!saved)file.delete();}
     }
-    void index(long id){
+    void index(long id){index(id,false);}
+    private void index(long id,boolean datesOnly){
         File temporary=null;
         try(Cursor c=lib.document(id)){
             if(!c.moveToFirst())return;
@@ -68,10 +87,12 @@ final class Indexer {
                         copy(in,out,Extractor.MAX_FILE,null);
                     }
                 }
-                result=Extractor.read(lib.context,format,file);
+                result=Extractor.read(lib.context,format,file,datesOnly);
             }
+            if(datesOnly){lib.saveDates(id,result);return;}
             lib.indexed(id,name,result,Classifier.classify(name,result.text));
         }catch(Exception e){
+            if(datesOnly)return;
             try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),new String[]{"",""});}
         }finally{if(temporary!=null)temporary.delete();}
     }
@@ -84,6 +105,14 @@ final class Indexer {
         List<Long> ids=new ArrayList<>();
         try(Cursor c=lib.query("SELECT id FROM docs WHERE coverage='Queued' AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
         for(long id:ids){checkpoint();index(id);}
+        if(!ids.isEmpty())notifyUi("");
+        ids.clear();
+        try(Cursor c=lib.query("SELECT id FROM docs WHERE saved IS NULL AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
+        int count=0;
+        for(long id:ids){
+            checkpoint();index(id,true);
+            if(++count%25==0)notifyUi("");
+        }
         if(!ids.isEmpty())notifyUi("");
     }
     void connect(Uri tree){
