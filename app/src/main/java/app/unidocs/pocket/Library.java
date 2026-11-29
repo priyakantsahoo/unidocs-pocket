@@ -215,7 +215,8 @@ final class Library extends SQLiteOpenHelper {
                 long id=num(c,"id");JSONObject d=new JSONObject();
                 String label=str(c,"override")==null?str(c,"label"):str(c,"override");
                 long saved=num(c,"saved"),created=num(c,"created"),modified=num(c,"modified");
-                d.put("documentDate",saved>0?saved:created>0?created:Math.max(0,modified))
+                d.put("creationDate",Math.max(0,created))
+                    .put("documentDate",saved>0?saved:created>0?created:Math.max(0,modified))
                     .put("dateKind",saved>0?"Last saved":created>0?"Created":"File modified");
                 d.put("id",id).put("name",str(c,"name")).put("type",Formats.valueOf(str(c,"format")).family)
                     .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size"))).put("added",num(c,"added"))

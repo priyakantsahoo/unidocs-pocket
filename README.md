@@ -30,7 +30,7 @@ Pocket automatically checks available files for identical content during imports
 
 Tap a star beside a document to add it to **Favorites**. Tap the filled star to remove it. Favorites and opening history are stored on this phone.
 
-The default order shows documents you have yet to open in Pocket, newest document date first, followed by opened documents, most recently opened first. Pocket records an opening when you choose a viewer from **Open**. The library preview makes room for both groups.
+The default order shows documents you have yet to open in Pocket, newest creation date first, followed by opened documents, most recently opened first. Pocket records an opening when you choose a viewer from **Open**. The library preview makes room for both groups. In **New documents**, files without a known creation date follow dated files in name order. Smart Scan uses the capture time.
 
 Use the sort control above a document list to order by name, document date, file size or document type, in either direction. Pocket remembers this choice across lists and launches.
 

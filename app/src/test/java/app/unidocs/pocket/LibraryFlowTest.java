@@ -150,6 +150,7 @@ public class LibraryFlowTest {
         JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
         assertEquals(saved,doc.getLong("documentDate"));
         assertEquals("Last saved",doc.getString("dateKind"));
+        assertEquals(created,doc.getLong("creationDate"));
         long id=doc.getLong("id");
         lib.setFavorite(id,true);
         lib.db().execSQL("UPDATE docs SET saved=NULL,created=0,modified=0 WHERE id=?",new Object[]{id});
@@ -200,6 +201,31 @@ public class LibraryFlowTest {
         JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
         assertEquals(saved.getTimeInMillis(),doc.getLong("documentDate"));
         assertEquals(1,lib.search("lantern").length());
+    }
+
+    @Test public void recentlyEditedOldPdfKeepsItsEarlierCreationDate()throws Exception{
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context);
+        long[] created={946684800000L,1577836800000L};
+        long[] saved={1735689600000L,1609459200000L};
+        for(int i=0;i<created.length;i++){
+            try(InputStream in=getClass().getResourceAsStream("/attachment.pdf");
+                com.tom_roush.pdfbox.pdmodel.PDDocument pdf=com.tom_roush.pdfbox.pdmodel.PDDocument.load(in)){
+                java.util.Calendar stamp=java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+                stamp.setTimeInMillis(created[i]);pdf.getDocumentInformation().setCreationDate(stamp);
+                stamp.setTimeInMillis(saved[i]);pdf.getDocumentInformation().setModificationDate(stamp);
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                pdf.save(bytes);
+                indexer.importStream("scan"+i+".pdf",Formats.PDF,new ByteArrayInputStream(bytes.toByteArray()),System.currentTimeMillis());
+            }
+        }
+        JSONArray docs=lib.snapshot().getJSONArray("docs");
+        assertEquals(2,docs.length());
+        for(int i=0;i<docs.length();i++){
+            JSONObject doc=docs.getJSONObject(i);
+            int n=doc.getString("name").equals("scan0.pdf")?0:1;
+            assertEquals(created[n],doc.getLong("creationDate"));
+            assertEquals(saved[n],doc.getLong("documentDate"));
+        }
     }
 
     @Test public void upgradeClearsOnlySyntheticCopyTimes(){

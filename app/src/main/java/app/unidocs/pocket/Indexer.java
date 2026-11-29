@@ -98,7 +98,7 @@ final class Indexer {
                 if(!existing)id=lib.insert(key,null,name,format,size,modified,hash);
                 else if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,id});
                 if(scan){
-                    lib.db().execSQL("UPDATE docs SET scan=1,coverage='Queued' WHERE id=? AND scan=0",new Object[]{id});
+                    lib.db().execSQL("UPDATE docs SET scan=1,created=CASE WHEN created>0 THEN created ELSE ? END,coverage='Queued' WHERE id=? AND scan=0",new Object[]{modified,id});
                     if(!folder.isEmpty())lib.fileScan(id,folder,createFolder);
                 }
                 stored=new StoredImport(id,existing);
@@ -118,7 +118,8 @@ final class Indexer {
             Extractor.Result result;
             if(Library.num(c,"scan")==1&&!datesOnly){
                 result=ScanOcr.read(lib.file(item));
-                result.created=Library.num(c,"modified");
+                long captured=Library.num(c,"created");
+                result.created=captured>0?captured:Library.num(c,"modified");
             }else if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
             else{
                 File file;
