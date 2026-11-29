@@ -1,0 +1,20 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="24dp"
+        android:paddingTop="16dp" android:paddingBottom="4dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="PDF name" android:labelFor="@+id/scan_name"/>
+        <EditText android:id="@id/scan_name" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:singleLine="true" android:selectAllOnFocus="true" android:inputType="textCapSentences"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:text="Pocket folder" android:labelFor="@+id/scan_folder"/>
+        <Spinner android:id="@id/scan_folder" android:layout_width="match_parent" android:layout_height="48dp"
+            android:spinnerMode="dropdown" android:saveEnabled="false"/>
+        <EditText android:id="@+id/scan_new_folder" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:singleLine="true" android:inputType="textCapWords" android:maxLength="60"
+            android:hint="New folder name" android:visibility="gone"/>
+        <TextView android:id="@+id/scan_error" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:textColor="#993725" android:visibility="gone"/>
+    </LinearLayout>
+</ScrollView>

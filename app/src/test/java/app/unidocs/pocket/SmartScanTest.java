@@ -2,7 +2,15 @@ package app.unidocs.pocket;
 
 import static org.junit.Assert.*;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.database.Cursor;
+import android.net.Uri;
+import android.os.Looper;
+import android.widget.EditText;
+import android.widget.Spinner;
+import org.robolectric.Robolectric;
+import org.robolectric.Shadows;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -42,7 +50,7 @@ public class SmartScanTest {
         byte[] pdf;
         try(java.io.InputStream in=getClass().getResourceAsStream("/attachment.pdf")){pdf=in.readAllBytes();}
         LocalRecognizer.failSecondPage=true;
-        indexer.importScan("Scan.pdf",new ByteArrayInputStream(pdf),captured);
+        indexer.index(indexer.saveScan("Scan",new ByteArrayInputStream(pdf),captured,"",false));
         JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
         long id=doc.getLong("id");
         assertEquals(captured,doc.getLong("documentDate"));
@@ -63,8 +71,60 @@ public class SmartScanTest {
         assertEquals("Invoice",doc.getString("label"));
         assertEquals(id,lib.search("copper lantern").getJSONObject(0).getLong("id"));
         assertFalse(lib.retryScan(id));
-        indexer.importScan("Copy.pdf",new ByteArrayInputStream(pdf),captured);
+        indexer.saveScan("Scan.PDF",new ByteArrayInputStream(pdf),captured,"",false);
         assertEquals(1,lib.snapshot().getJSONArray("docs").length());
+    }
+
+    @Test public void saveDialogCreatesFolderOnlyOnConfirmationAndIndexesChosenName()throws Exception{
+        Activity host=Robolectric.buildActivity(Activity.class).setup().get();
+        Library lib=Library.get(host);
+        lib.db().execSQL("DELETE FROM docs");
+        lib.db().execSQL("DELETE FROM folders");
+        File pdf=File.createTempFile("camera",".pdf",host.getCacheDir());
+        try(java.io.InputStream in=getClass().getResourceAsStream("/attachment.pdf")){
+            Files.copy(in,pdf.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        LocalRecognizer.failSecondPage=false;
+        for(boolean confirm:new boolean[]{false,true}){
+            ScanSaveDialog sheet=ScanSaveDialog.forPdf(Uri.fromFile(pdf),1736812800000L);
+            sheet.show(host.getFragmentManager(),"scan");
+            host.getFragmentManager().executePendingTransactions();
+            AlertDialog dialog=(AlertDialog)sheet.getDialog();
+            EditText name=dialog.findViewById(R.id.scan_name);
+            assertTrue(name.getText().toString().startsWith("Scan "));
+            name.setText(" .pdf ");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertNotNull(name.getError());
+            name.setText("Printer receipt.PDF");
+            Spinner dest=dialog.findViewById(R.id.scan_folder);
+            dest.setSelection(dest.getCount()-1);
+            ((EditText)dialog.findViewById(R.id.scan_new_folder)).setText("Purchases");
+            dialog.getButton(confirm?AlertDialog.BUTTON_POSITIVE:AlertDialog.BUTTON_NEGATIVE).performClick();
+            Indexer.worker.submit(()->{}).get(15,java.util.concurrent.TimeUnit.SECONDS);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(confirm?1:0,lib.snapshot().getJSONArray("docs").length());
+            assertEquals(confirm?1:0,lib.snapshot().getJSONArray("folders").length());
+        }
+        JSONObject saved=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals("Printer receipt.pdf",saved.getString("name"));
+        assertEquals("Purchases",saved.getJSONArray("folders").getString(0));
+        assertEquals(saved.getLong("id"),lib.search("printer").getJSONObject(0).getLong("id"));
+        assertEquals(saved.getLong("id"),lib.search("copper lantern").getJSONObject(0).getLong("id"));
+    }
+
+    @Test public void filingIsAtomicAndResavingAddsMembershipWithoutOverwritingOtherNames()throws Exception{
+        Indexer indexer=new Indexer(RuntimeEnvironment.getApplication());
+        Library lib=indexer.lib;
+        lib.db().execSQL("DELETE FROM docs");lib.db().execSQL("DELETE FROM folders");
+        byte[] data={1,2,3};
+        lib.db().execSQL("INSERT INTO folders(name) VALUES('Travel')");
+        assertThrows(IllegalArgumentException.class,()->indexer.saveScan("Tickets",new ByteArrayInputStream(data),1,"Removed",false));
+        assertEquals(0,lib.snapshot().getJSONArray("docs").length());
+        long id=indexer.saveScan("Tickets",new ByteArrayInputStream(data),1,"Travel",false);
+        assertEquals(id,indexer.saveScan("Tickets.pdf",new ByteArrayInputStream(data),1,"Claims",true));
+        assertEquals(2,lib.snapshot().getJSONArray("docs").getJSONObject(0).getJSONArray("folders").length());
+        assertNotEquals(id,indexer.saveScan("Tickets for claim",new ByteArrayInputStream(data),1,"Claims",false));
+        assertEquals(2,lib.snapshot().getJSONArray("docs").length());
     }
 
     @Test public void noTextFailuresAndLargePagesHaveDistinctCoverage(){

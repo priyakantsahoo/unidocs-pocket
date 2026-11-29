@@ -14,7 +14,7 @@ Pocket checks connected folders and device scanning sources when the app returns
 
 ## Smart Scan
 
-Tap **+ → Smart Scan**, point the camera at a page, and review the detected corners. Use the scanner preview to adjust the crop, rotate, choose a document filter, add pages or reorder them. Finish the scan to save one dated PDF in the Pocket inbox. The scanner uses Google Play services, which may download its scanner module on first use. Capture and text recognition run on the phone.
+Tap **+ → Smart Scan**, point the camera at a page, and review the detected corners. Use the scanner preview to adjust the crop, rotate, choose a document filter, add pages or reorder them. Finish the scan to open **Save scan**. Edit the suggested filename, choose an existing Pocket folder, create one, or leave the PDF unfiled. Tap **Save** to add it to the library and start text recognition. The scanner uses Google Play services, which may download its scanner module on first use. Capture and text recognition run on the phone.
 
 Pocket recognizes printed Latin-script text from the saved pages in the background. Search and classification use the recognized text. Document details show search coverage and offer **Retry text recognition** after a processing error. The exported PDF preserves the scanned page images. The OCR text lives in Pocket’s local search index.
 

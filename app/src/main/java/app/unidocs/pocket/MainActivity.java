@@ -153,16 +153,8 @@ public final class MainActivity extends Activity {
     private void saveScan(Intent data){
         GmsDocumentScanningResult result=GmsDocumentScanningResult.fromActivityResultIntent(data);
         if(result==null||result.getPdf()==null){toast("Smart Scan returned no PDF. Please scan again.");return;}
-        Uri pdf=result.getPdf().getUri();
-        long captured=System.currentTimeMillis();
-        String name="Scan "+new java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss",Locale.ROOT).format(new Date(captured))+".pdf";
-        work(()->{
-            try(InputStream input=getContentResolver().openInputStream(pdf)){
-                indexer.importScan(name,input,captured);
-            }
-            new DuplicateReview(lib).updateFingerprints();
-            InboxProvider.notifyInbox(lib);
-        });
+        ScanSaveDialog.forPdf(result.getPdf().getUri(),System.currentTimeMillis())
+            .show(getFragmentManager(),"saveScan");
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);

@@ -52,41 +52,61 @@ final class Indexer {
         return 0;
     }
     String importStream(String name,Formats format,InputStream in,long modified)throws Exception{
-        return storeImport(name,format,in,modified,false);
+        StoredImport stored=storeImport(name,format,in,modified,null,false);
+        if(stored.existing)return "Already in Pocket";
+        notifyUi("");
+        index(stored.id);
+        return "Saved to Pocket";
     }
-    void importScan(String name,InputStream in,long captured)throws Exception{
-        storeImport(name,Formats.PDF,in,captured,true);
+
+    // An empty folder means Unfiled. A null folder is an ordinary import.
+    long saveScan(String name,InputStream in,long captured,String folder,boolean createFolder)throws Exception{
+        return storeImport(pdfName(name),Formats.PDF,in,captured,Objects.requireNonNull(folder),createFolder).id;
     }
-    private String storeImport(String name,Formats format,InputStream in,long modified,boolean scan)throws Exception{
+
+    static String pdfName(String input){
+        String base=input.trim().replaceFirst("(?i)(?:\\.pdf)+$","").trim();
+        if(base.isEmpty()||base.matches("\\.+")||base.contains("/")||base.contains("\\")||
+                base.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Enter a file name without path separators.");
+        return base+".pdf";
+    }
+
+    private record StoredImport(long id,boolean existing){}
+
+    private StoredImport storeImport(String name,Formats format,InputStream in,long modified,String folder,boolean createFolder)throws Exception{
         String key=UUID.randomUUID().toString();
-        File file=lib.file(key);boolean saved=false;
+        File file=lib.file(key);
+        boolean keepFile=false;
         try{
             MessageDigest sha=MessageDigest.getInstance("SHA-256");long size;
             try(OutputStream out=new FileOutputStream(file)){size=copy(in,out,Long.MAX_VALUE,sha);}
             StringBuilder hex=new StringBuilder();
             for(byte b:sha.digest())hex.append(String.format(Locale.ROOT,"%02x",b));
-            long existing=lib.idFor("hash",hex.toString());
-            if(existing!=-1){
-                if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,existing});
-                if(scan){
-                    lib.db().execSQL("UPDATE docs SET scan=1,coverage='Queued' WHERE id=? AND scan=0",new Object[]{existing});
-                    index(existing);
-                    notifyUi("Scan already saved in Pocket");
-                }
-                return "Already in Pocket";
-            }
-            long id;
+            String hash=hex.toString();
+            boolean scan=folder!=null;
             lib.db().beginTransaction();
+            StoredImport stored;
             try{
-                id=lib.insert(key,null,name,format,size,modified,hex.toString());
-                if(scan)lib.db().execSQL("UPDATE docs SET scan=1 WHERE id=?",new Object[]{id});
+                long id;
+                if(scan){
+                    try(Cursor c=lib.query("SELECT id FROM docs WHERE hash=? AND name=? AND tree IS NULL LIMIT 1",hash,name)){
+                        id=c.moveToFirst()?c.getLong(0):-1;
+                    }
+                }else id=lib.idFor("hash",hash);
+                boolean existing=id!=-1;
+                if(!existing)id=lib.insert(key,null,name,format,size,modified,hash);
+                else if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,id});
+                if(scan){
+                    lib.db().execSQL("UPDATE docs SET scan=1,coverage='Queued' WHERE id=? AND scan=0",new Object[]{id});
+                    if(!folder.isEmpty())lib.fileScan(id,folder,createFolder);
+                }
+                stored=new StoredImport(id,existing);
                 lib.db().setTransactionSuccessful();
             }finally{lib.db().endTransaction();}
-            saved=true;
-            notifyUi(scan?"Scan saved. Recognizing text…":"");
-            index(id);
-            return "Saved to Pocket";
-        }finally{if(!saved)file.delete();}
+            keepFile=!stored.existing;
+            return stored;
+        }finally{if(!keepFile)file.delete();}
     }
     void index(long id){index(id,false);}
     private void index(long id,boolean datesOnly){

@@ -237,6 +237,15 @@ final class Library extends SQLiteOpenHelper {
         try(Cursor c=query("SELECT uri,name,status FROM sources ORDER BY name")){while(c.moveToNext())sources.put(new JSONObject().put("uri",c.getString(0)).put("name",c.getString(1)).put("status",c.getString(2)));}
         return state.put("docs",docs).put("sources",sources);
     }
+    void fileScan(long id,String folder,boolean create){
+        if(folder.trim().isEmpty()||folder.length()>60)throw new IllegalArgumentException("Use a folder name of 1 to 60 characters.");
+        if(create)db().execSQL("INSERT OR IGNORE INTO folders(name) VALUES(?)",new Object[]{folder});
+        try(Cursor c=query("SELECT name FROM folders WHERE name=?",folder)){
+            if(!c.moveToFirst())throw new IllegalArgumentException("That folder is no longer available. Choose another folder.");
+            db().execSQL("INSERT OR IGNORE INTO members(id,folder) VALUES(?,?)",new Object[]{id,c.getString(0)});
+        }
+        db().execSQL("UPDATE docs SET reviewed=1 WHERE id=?",new Object[]{id});
+    }
     void memberships(long id,JSONArray folders)throws JSONException{
         SQLiteDatabase db=db();db.beginTransaction();
         try{
