@@ -100,7 +100,7 @@ final class Extractor {
                             if("c".equals(tag))sharedCell="s".equals(xml.getAttributeValue(null,"t"));
                             inText="t".equals(tag)||("v".equals(tag)&&!sharedCell);
                             if("tab".equals(tag)||"br".equals(tag))out.write(" ");
-                        }else if(event==XmlPullParser.TEXT&&inText)out.write(xml.getText());
+                        }else if((event==XmlPullParser.TEXT||event==XmlPullParser.CDSECT||event==XmlPullParser.ENTITY_REF)&&inText)out.write(xml.getText());
                         else if(event==XmlPullParser.END_TAG){
                             inText=false;
                             if("p".equals(tag)||"si".equals(tag)||"c".equals(tag))out.write(" ");

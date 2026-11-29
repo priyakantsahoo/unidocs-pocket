@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
                 return i;
             });
         }
+        WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0);
         WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setBlockNetworkLoads(true);
         web.addJavascriptInterface(new Bridge(),"Pocket");
