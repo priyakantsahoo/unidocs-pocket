@@ -25,7 +25,7 @@ final class Indexer {
         if(in==null||out==null)throw new IOException("Cannot open file");
         byte[] buf=new byte[32768];long size=0;int n;
         while((n=in.read(buf))!=-1){
-            size+=n;if(size>limit)throw new IOException("File exceeds text indexing limit");
+            checkpoint();size+=n;if(size>limit)throw new IOException("File exceeds text indexing limit");
             out.write(buf,0,n);if(digest!=null)digest.update(buf,0,n);
         }
         return size;
@@ -137,7 +137,7 @@ final class Indexer {
             Formats format=Formats.valueOf(Library.str(c,"format"));
             Extractor.Result result;
             if(Library.num(c,"scan")==1&&!datesOnly){
-                result=ScanOcr.read(lib.file(item));
+                result=ScanOcr.read(lib.context,lib.file(item));
                 long captured=Library.num(c,"created");
                 result.created=captured>0?captured:Library.num(c,"modified");
             }else if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
@@ -151,13 +151,16 @@ final class Indexer {
                         copy(in,out,Extractor.MAX_FILE,null);
                     }
                 }
+                if(!datesOnly&&Library.str(c,"ocr_hash")!=null&&ReceivedOcr.reuse(lib,id,file,name,Library.str(c,"ocr_hash")))return;
                 result=Extractor.read(lib.context,format,file,datesOnly);
             }
             if(datesOnly){lib.saveDates(id,result);return;}
+            lib.db().execSQL("UPDATE docs SET ocr_hash=NULL,ocr_coverage=NULL WHERE id=? AND ocr_hash IS NOT NULL",new Object[]{id});
             lib.indexed(id,name,result,Classifier.classify(name,result.text));
         }catch(java.util.concurrent.CancellationException interrupted){throw interrupted;}
         catch(Exception e){
             if(datesOnly)return;
+            lib.db().execSQL("UPDATE docs SET ocr_hash=NULL,ocr_coverage=NULL WHERE id=? AND ocr_hash IS NOT NULL",new Object[]{id});
             try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),Classifier.classify(Library.str(c,"name"),""));}
         }finally{if(temporary!=null)temporary.delete();}
     }
@@ -165,6 +168,7 @@ final class Indexer {
         if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
     }
     void resume(){
+        new File(lib.context.getCacheDir(),ReceivedOcr.CACHE_FILE).delete();
         new FileDeletion(lib).recover();
         lib.updateClassification();
         List<Long> ids=new ArrayList<>();

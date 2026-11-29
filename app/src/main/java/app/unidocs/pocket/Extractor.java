@@ -18,6 +18,7 @@ import java.util.zip.ZipFile;
 
 final class Extractor {
     static final long MAX_FILE = 64L * 1024 * 1024;
+    static final String IMAGE_ONLY="Filename only · no readable text";
     static final int MAX_TEXT = 1_000_000;
     static final class Result {
         final String text, coverage;
@@ -76,7 +77,7 @@ final class Extractor {
         } catch(Limit e){coverage="Partial text · index limit";}
         catch(Exception e){out.text.setLength(0);coverage="Filename only · unavailable or protected text";}
         String text=out.text.toString().replace('\u0000',' ').trim();
-        Result result=new Result(text,text.isEmpty()&&coverage.equals("Filename and text")?"Filename only · no readable text":coverage);
+        Result result=new Result(text,text.isEmpty()&&(coverage.equals("Filename and text")||coverage.equals("Partial text · first 300 pages"))?IMAGE_ONLY:coverage);
         result.saved=dates.saved;result.created=dates.created;
         return result;
     }

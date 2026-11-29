@@ -54,6 +54,12 @@ function documentActions(id){
     iconButton('file','folders','Organize',id,'doc-action')+
     iconButton('share','share','Share',id,'doc-action')+starButton(doc(id),'doc-action')+'</div>';
 }
+function recognitionAction(d){
+  if(!d.available||d.ocrPages>=0)return '';
+  const retry=d.coverage.includes('retry OCR');
+  if(d.canRecognize)return button('recognizePdf',retry?'Retry text recognition':'Recognize text',d.id,'link');
+  return retry?button('retryOcr','Retry text recognition',d.id,'link'):'';
+}
 function fileDate(timestamp){
   const day=new Date(timestamp);
   if(!(timestamp>0)||!Number.isFinite(day.getTime()))return '';
@@ -201,7 +207,7 @@ function render(){
     const d=doc(route.id);
     if(!d){tab('Library');return;}
     const date=fileDate(d.documentDate),created=fileDate(d.creationDate);
-    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+linkedCopies(d)+'<dl class="facts">'+[...(created&&d.dateKind!=='Created'?[['Created',created]]:[]),...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],...(d.label&&d.classificationReason?[['Why this label',d.classificationReason]]:[]),['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+(d.coverage.includes('retry OCR')?button('retryOcr','Retry text recognition',d.id,'link'):'')+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
+    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+linkedCopies(d)+'<dl class="facts">'+[...(created&&d.dateKind!=='Created'?[['Created',created]]:[]),...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],...(d.label&&d.classificationReason?[['Why this label',d.classificationReason]]:[]),['Search coverage',d.ocrPages>=0?(d.ocrPages?'OCR · '+countLabel(d.ocrPages,'page')+' processed':'OCR queued'):d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+recognitionAction(d)+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
   } else if(p==='Selection'){renderSelection();
   } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
   else {
@@ -237,7 +243,7 @@ function deviceInfo(){
   modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
 }
 function sources(){
-  modal('Device sources','<p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('exclusions','folders','Ignored folders','Manage folder exclusions')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
+  modal('Device sources','<p class="fine">Pocket database · '+esc(model.databaseSize||'')+'</p><p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('exclusions','folders','Ignored folders','Manage folder exclusions')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
 }
 function reloadModel(){model=JSON.parse(Pocket.state());}
 window.refreshPocket=()=>{
@@ -284,6 +290,7 @@ const actions={
   stopAsk:()=>modal('Stop device scanning?','<p class="fine">Pocket will remove entries found only by the device scan, including their text index and folder assignments. Your files, connected folders and inbox copies stay on the phone.</p>'+button('stopDevice','Stop and remove index','','btn full')),
   stopDevice:()=>{close();Pocket.deviceScan('stop');},systemAccess:()=>{close();Pocket.deviceScan('settings');},
   smartScan:()=>{close();Pocket.smartScan();},
+  recognizePdf:id=>{const queued=Pocket.recognizePdf(Number(id));reloadModel();render();toast(queued?'Text recognition queued':'Check document access and try again.');},
   retryOcr:id=>{Pocket.retryOcr(Number(id));toast('Recognizing text…');},
   sources,tree:()=>{close();Pocket.picker(true);},pick:()=>{close();Pocket.picker(false);},refresh:()=>{close();Pocket.refreshSources();toast('Scanning connected folders…');}
 };

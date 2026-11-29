@@ -18,7 +18,7 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,9);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,10);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
@@ -32,6 +32,13 @@ final class Library extends SQLiteOpenHelper {
         createTextArchive(db);
         createInboxReview(db);
         createFingerprints(db);
+        createReceivedOcr(db);
+    }
+    private void createReceivedOcr(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE docs ADD COLUMN ocr_hash TEXT");
+        db.execSQL("ALTER TABLE docs ADD COLUMN ocr_coverage TEXT");
+        db.execSQL("CREATE TABLE pdf_ocr(id INTEGER PRIMARY KEY REFERENCES docs ON DELETE CASCADE,digest TEXT)");
+        db.execSQL("CREATE TABLE pdf_ocr_pages(id INTEGER REFERENCES pdf_ocr ON DELETE CASCADE,page INTEGER,body TEXT NOT NULL,failed INTEGER NOT NULL,PRIMARY KEY(id,page))");
     }
     private void createFingerprints(SQLiteDatabase db){
         db.execSQL("CREATE TABLE fingerprints(id INTEGER PRIMARY KEY REFERENCES docs ON DELETE CASCADE,digest TEXT NOT NULL,location TEXT NOT NULL,inode TEXT)");
@@ -106,6 +113,7 @@ final class Library extends SQLiteOpenHelper {
         }
         if(from<8 && to>=8)createFingerprints(db);
         if(from<9 && to>=9)db.execSQL("ALTER TABLE docs ADD COLUMN scan INTEGER NOT NULL DEFAULT 0");
+        if(from<10 && to>=10)createReceivedOcr(db);
     }
     boolean setFavorite(long id,boolean favorite){
         ContentValues values=new ContentValues();
@@ -208,6 +216,10 @@ final class Library extends SQLiteOpenHelper {
         state.put("excluded",ignored);
         Map<Long,JSONArray> memberships=new HashMap<>();
         try(Cursor c=query("SELECT id,folder FROM members ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
+        Map<Long,Integer> ocrProgress=new HashMap<>();
+        try(Cursor c=query("SELECT q.id,count(p.page) FROM pdf_ocr q LEFT JOIN pdf_ocr_pages p ON q.id=p.id GROUP BY q.id")){
+            while(c.moveToNext())ocrProgress.put(c.getLong(0),c.getInt(1));
+        }
         JSONArray docs=new JSONArray();
         try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree WHERE "+INCLUDED+" ORDER BY added DESC,id DESC")){
             while(c.moveToNext()){
@@ -225,6 +237,9 @@ final class Library extends SQLiteOpenHelper {
                     .put("suggestion",str(c,"override")==null?str(c,"suggestion"):"")
                     .put("classificationReason",str(c,"override")==null?str(c,"reason"):"")
                     .put("coverage",str(c,"coverage"))
+                    .put("canRecognize",num(c,"available")==1&&num(c,"scan")==0&&"PDF".equals(str(c,"format"))
+                        &&(Extractor.IMAGE_ONLY.equals(str(c,"coverage"))||str(c,"coverage").contains("retry OCR")))
+                    .put("ocrPages",ocrProgress.getOrDefault(id,-1))
                     .put("deleteLocation",str(c,"tree")==null?"Pocket inbox":DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):
                         str(c,"source")+" · "+DocumentsContract.getDocumentId(Uri.parse(str(c,"item"))))
                     .put("inbox",str(c,"tree")==null).put("stamp",num(c,"modified")).put("bytes",num(c,"size"))
@@ -236,6 +251,9 @@ final class Library extends SQLiteOpenHelper {
         }
         JSONArray sources=new JSONArray();
         try(Cursor c=query("SELECT uri,name,status FROM sources ORDER BY name")){while(c.moveToNext())sources.put(new JSONObject().put("uri",c.getString(0)).put("name",c.getString(1)).put("status",c.getString(2)));}
+        File database=context.getDatabasePath(getDatabaseName());
+        long dbSize=database.length()+new File(database+"-wal").length()+new File(database+"-shm").length()+new File(database+"-journal").length();
+        state.put("databaseSize",android.text.format.Formatter.formatShortFileSize(context,dbSize));
         return state.put("docs",docs).put("sources",sources);
     }
     void fileScan(long id,String folder,boolean create){

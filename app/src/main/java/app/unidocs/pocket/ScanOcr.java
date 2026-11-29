@@ -1,5 +1,7 @@
 package app.unidocs.pocket;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
@@ -16,14 +18,24 @@ final class ScanOcr {
     interface PageText { String read(int page) throws Exception; }
     static final String FAILED="Filename only · retry OCR";
 
-    static Extractor.Result read(File pdf){
+    interface Pages<T> { T process(int count,PageText reader) throws Exception; }
+
+    static Extractor.Result read(Context context,File pdf){
+        try{return withPages(context,pdf,ScanOcr::collect);}
+        catch(CancellationException e){throw e;}
+        catch(Exception e){return new Extractor.Result("",FAILED);}
+    }
+
+    static <T> T withPages(Context context,File pdf,Pages<T> operation)throws Exception{
+        ActivityManager memory=context.getSystemService(ActivityManager.class);
+        int edge=memory.isLowRamDevice()||memory.getMemoryClass()<=128?1600:2400;
         try(ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);
             PdfRenderer renderer=new PdfRenderer(fd);
             TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)){
-            return collect(renderer.getPageCount(),i->{
+            return operation.process(renderer.getPageCount(),i->{
                 try(PdfRenderer.Page page=renderer.openPage(i)){
                     // Keep a single page in memory, including for long receipts or large source scans.
-                    double scale=2400.0/Math.max(page.getWidth(),page.getHeight());
+                    double scale=(double)edge/Math.max(page.getWidth(),page.getHeight());
                     int width=Math.max(1,(int)Math.round(page.getWidth()*scale));
                     int height=Math.max(1,(int)Math.round(page.getHeight()*scale));
                     Bitmap image=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -39,8 +51,7 @@ final class ScanOcr {
                     }finally{if(canRecycle)image.recycle();}
                 }
             });
-        }catch(CancellationException e){throw e;}
-        catch(Exception e){return new Extractor.Result("",FAILED);}
+        }
     }
 
     static Extractor.Result collect(int pages,PageText source){

@@ -34,7 +34,7 @@ public class SmartScanTest {
     @Implements(value=ScanOcr.class,isInAndroidSdk=false)
     public static class LocalRecognizer {
         static boolean failSecondPage;
-        @Implementation protected static Extractor.Result read(File file){
+        @Implementation protected static Extractor.Result read(android.content.Context context,File file){
             assertTrue(file.length()>0);
             return ScanOcr.collect(2,page->{
                 if(page==0)return "Tax invoice. Amount due 75.";

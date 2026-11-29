@@ -18,6 +18,14 @@ Tap **+ → Smart Scan**, point the camera at a page, and review the detected co
 
 Pocket recognizes printed Latin-script text from the saved pages in the background. Search and classification use the recognized text. Document details show search coverage and offer **Retry text recognition** after a processing error. The exported PDF preserves the scanned page images. The OCR text lives in Pocket’s local search index.
 
+### Background OCR and storage
+
+Received-PDF recognition is opt-in. Android schedules a persisted job when battery and storage are healthy. It runs on Pocket’s indexing worker, one document and one rendered page at a time. A stopped job keeps its completed pages in SQLite. On resumption Pocket verifies the PDF content hash and restarts at page one if the file changed. The save worker stays available for new camera scans.
+
+Received PDFs use a temporary private snapshot of up to 64 MiB. The first 300 pages and up to one million recognized characters per document can be indexed. On low-RAM devices or heaps of 128 MiB or less, OCR uses a 1,600-pixel maximum page edge. Other phones use 2,400 pixels. OCR recognizes printed Latin-script text. Camera scans use the same memory sizing and can restart at the beginning of an interrupted document.
+
+**Device sources → Pocket database** shows the actual SQLite files and journals on the phone. They hold catalog metadata, extracted text and its full-text index. Completed OCR jobs discard their temporary page records. Scanned and imported PDFs are separate files in Pocket’s inbox, and connected source documents remain in their original locations.
+
 ## Smart Inbox and duplicate review
 
 Tap the **Smart Inbox** tray icon in the Library header to review newly discovered documents by source folder. The badge shows how many documents are waiting. Long-press a document, select others, and choose **Mark reviewed** or **Move to folder**. Filing a document also marks it reviewed.
@@ -65,7 +73,7 @@ SQLite FTS4 indexes filenames, confirmed or automatic labels and extractable tex
 
 Pocket skips plain-text files, including .txt system logs. Updating removes their previous catalog and search entries. Previously imported TXT copies can still be read from **Android Files → Unidocs Pocket**.
 
-Indexing runs on a background worker. It limits extraction to 64 MiB files, 4 MiB HTML inputs, and one million characters per document. Coverage appears in document details. Camera PDFs created with Smart Scan use on-device OCR. Other imported image-only PDFs receive filename coverage.
+Indexing runs on a background worker. It limits extraction to 64 MiB files, 4 MiB HTML inputs, and one million characters per document. Coverage appears in document details. Camera PDFs created with Smart Scan use on-device OCR. For a received image-only PDF, open its details and tap **Recognize text**. This works for private imports, connected folders and accessible Downloads or WhatsApp documents discovered on the device. Recognition adds searchable text to Pocket and preserves the original PDF.
 
 ## Build and verify
 

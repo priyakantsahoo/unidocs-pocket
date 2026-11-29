@@ -270,6 +270,12 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void smartScan(){runOnUiThread(MainActivity.this::startSmartScan);}
+        @JavascriptInterface public boolean recognizePdf(long id){
+            if(!new ReceivedOcr(lib).request(id))return false;
+            AutoIndexJob.onOcrRequested(lib);
+            Indexer.notifyUi("");
+            return true;
+        }
         @JavascriptInterface public void retryOcr(long id){
             work(()->{
                 if(lib.retryScan(id)){indexer.index(id);InboxProvider.notifyInbox(lib);}
