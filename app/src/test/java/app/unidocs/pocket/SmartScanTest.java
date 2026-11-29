@@ -15,6 +15,8 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -100,7 +102,8 @@ public class SmartScanTest {
             dest.setSelection(dest.getCount()-1);
             ((EditText)dialog.findViewById(R.id.scan_new_folder)).setText("Purchases");
             dialog.getButton(confirm?AlertDialog.BUTTON_POSITIVE:AlertDialog.BUTTON_NEGATIVE).performClick();
-            Indexer.worker.submit(()->{}).get(15,java.util.concurrent.TimeUnit.SECONDS);
+            Indexer.scanWrites.submit(()->{}).get(15,TimeUnit.SECONDS);
+            Indexer.worker.submit(()->{}).get(15,TimeUnit.SECONDS);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals(confirm?1:0,lib.snapshot().getJSONArray("docs").length());
             assertEquals(confirm?1:0,lib.snapshot().getJSONArray("folders").length());
@@ -110,6 +113,50 @@ public class SmartScanTest {
         assertEquals("Purchases",saved.getJSONArray("folders").getString(0));
         assertEquals(saved.getLong("id"),lib.search("printer").getJSONObject(0).getLong("id"));
         assertEquals(saved.getLong("id"),lib.search("copper lantern").getJSONObject(0).getLong("id"));
+    }
+
+    @Test public void canOpenFiledScanWhileLibraryWorkerIsBusy()throws Exception{
+        Activity host=Robolectric.buildActivity(Activity.class).setup().get();
+        Library lib=Library.get(host);
+        lib.db().execSQL("DELETE FROM docs");
+        lib.db().execSQL("DELETE FROM folders");
+        File source=File.createTempFile("capture",".pdf",host.getCacheDir());
+        try(java.io.InputStream in=getClass().getResourceAsStream("/attachment.pdf")){
+            Files.copy(in,source.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        CountDownLatch releaseWorker=new CountDownLatch(1),saved=new CountDownLatch(1);
+        Indexer.worker.submit(()->{releaseWorker.await();return null;});
+        Indexer.Listener previous=Indexer.listener;
+        Indexer.listener=message->{if(message.startsWith("Travel receipt.pdf saved"))saved.countDown();};
+        LocalRecognizer.failSecondPage=false;
+        try{
+            ScanSaveDialog sheet=ScanSaveDialog.forPdf(Uri.fromFile(source),1736812800000L);
+            sheet.show(host.getFragmentManager(),"scan");
+            host.getFragmentManager().executePendingTransactions();
+            AlertDialog dialog=(AlertDialog)sheet.getDialog();
+            ((EditText)dialog.findViewById(R.id.scan_name)).setText("Travel receipt");
+            Spinner folders=dialog.findViewById(R.id.scan_folder);
+            folders.setSelection(folders.getCount()-1);
+            ((EditText)dialog.findViewById(R.id.scan_new_folder)).setText("Trips");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertTrue("Save waited for the blocked indexing worker",saved.await(5,TimeUnit.SECONDS));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing());
+            JSONObject doc=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+            assertEquals("Queued",doc.getString("coverage"));
+            assertEquals("Trips",doc.getJSONArray("folders").getString(0));
+            assertEquals(1,lib.search("Travel receipt").length());
+            InboxProvider provider=Robolectric.setupContentProvider(InboxProvider.class);
+            try(java.io.InputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    provider.openDocument(Long.toString(doc.getLong("id")),"r",null))){
+                assertArrayEquals(Files.readAllBytes(source.toPath()),in.readAllBytes());
+            }
+        }finally{
+            releaseWorker.countDown();
+            Indexer.worker.submit(()->{}).get(15,TimeUnit.SECONDS);
+            Indexer.listener=previous;
+        }
+        assertEquals(1,lib.search("copper lantern").length());
     }
 
     @Test public void filingIsAtomicAndResavingAddsMembershipWithoutOverwritingOtherNames()throws Exception{

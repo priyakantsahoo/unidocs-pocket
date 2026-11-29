@@ -125,7 +125,7 @@ public final class ScanSaveDialog extends DialogFragment {
         long captured=getArguments().getLong("captured");
         Indexer indexer=new Indexer(getActivity().getApplicationContext());
         saving=true;problem="";updateForm();
-        Indexer.worker.execute(()->{
+        Indexer.scanWrites.execute(()->{
             long id;
             try(InputStream in=indexer.resolver.openInputStream(uri)){
                 id=indexer.saveScan(filename,in,captured,folder,create);
@@ -138,14 +138,13 @@ public final class ScanSaveDialog extends DialogFragment {
                 return;
             }
             main.post(()->{finished=true;if(isAdded())dismissAllowingStateLoss();});
-            Indexer.notifyUi(filename+" saved"+(folder.isEmpty()?"":" to "+folder)+". Recognizing text…");
+            indexer.finishScanInBackground(id);
+            Indexer.notifyUi(filename+" saved"+(folder.isEmpty()?"":" to "+folder));
             try{
                 InboxProvider.notifyInbox(indexer.lib);
-                indexer.index(id);
-                new DuplicateReview(indexer.lib).updateFingerprints();
             }catch(RuntimeException e){
-                Indexer.notifyUi("PDF saved. Refresh the library to finish indexing.");
-            }finally{Indexer.notifyUi("");}
+                android.util.Log.w("Pocket","Could not notify document provider after scan save",e);
+            }
         });
     }
 }

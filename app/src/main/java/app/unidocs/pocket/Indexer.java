@@ -14,6 +14,8 @@ import java.util.concurrent.ExecutorService;
 
 final class Indexer {
     static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Only copy the scan and commit its catalog entry here. OCR and source walks share worker.
+    static final ExecutorService scanWrites=Executors.newSingleThreadExecutor();
     interface Listener {void changed(String message);}
     static volatile Listener listener;
     static void notifyUi(String message){Listener current=listener;if(current!=null)current.changed(message);}
@@ -64,6 +66,24 @@ final class Indexer {
         return storeImport(pdfName(name),Formats.PDF,in,captured,Objects.requireNonNull(folder),createFolder).id;
     }
 
+    void finishScanInBackground(long id){
+        worker.execute(()->{
+            try{
+                // A source check may already have picked up the durable queue entry.
+                boolean queued;
+                try(Cursor c=lib.query("SELECT 1 FROM docs WHERE id=? AND coverage='Queued'",Long.toString(id))){
+                    queued=c.moveToFirst();
+                }
+                if(!queued)return;
+                index(id);
+                notifyUi("");
+                new DuplicateReview(lib).updateFingerprints();
+            }catch(RuntimeException e){
+                notifyUi("PDF saved. Refresh the library to finish indexing.");
+            }finally{notifyUi("");}
+        });
+    }
+
     static String pdfName(String input){
         String base=input.trim().replaceFirst("(?i)(?:\\.pdf)+$","").trim();
         if(base.isEmpty()||base.matches("\\.+")||base.contains("/")||base.contains("\\")||
@@ -90,7 +110,7 @@ final class Indexer {
             try{
                 long id;
                 if(scan){
-                    try(Cursor c=lib.query("SELECT id FROM docs WHERE hash=? AND name=? AND tree IS NULL LIMIT 1",hash,name)){
+                    try(Cursor c=lib.query("SELECT id FROM docs WHERE hash=? AND name=? AND tree IS NULL AND id NOT IN (SELECT id FROM pending_delete) LIMIT 1",hash,name)){
                         id=c.moveToFirst()?c.getLong(0):-1;
                     }
                 }else id=lib.idFor("hash",hash);

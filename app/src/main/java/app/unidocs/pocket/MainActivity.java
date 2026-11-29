@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
     private Library lib;
     private Indexer indexer;
     private long exportId=-1;
-    private boolean systemHandoff,welcomeOnReturn,preparingScanner,resumed;
+    private boolean systemHandoff,welcomeOnReturn,preparingScanner,resumed,returningFromScanner;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable refresh=()->{if(web!=null)web.evaluateJavascript("window.refreshPocket && refreshPocket()",null);};
     private final Indexer.Listener listener=message->main.post(()->{
@@ -80,7 +80,8 @@ public final class MainActivity extends Activity {
         if(DeviceScan.selected(this)&&!DeviceScan.granted()){
             DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
         }
-        work(()->AutoIndexJob.checkSources(getApplicationContext()));
+        if(!returningFromScanner)work(()->AutoIndexJob.checkSources(getApplicationContext()));
+        returningFromScanner=false;
         main.post(refresh);}
     @Override protected void onDestroy(){
         if(Indexer.listener==listener)Indexer.listener=null;main.removeCallbacksAndMessages(null);
@@ -164,6 +165,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if(request==SMART_SCAN){
+            // The warm camera round trip is part of the current library session.
+            returningFromScanner=systemHandoff;
             if(result==RESULT_OK&&data!=null)saveScan(data);
             else if(result!=RESULT_CANCELED)toast("Smart Scan could not finish. Please try again.");
             return;

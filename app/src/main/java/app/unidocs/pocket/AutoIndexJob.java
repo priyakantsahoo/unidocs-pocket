@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-/** Android owns the wakeups. All catalog changes use the same serialized worker as manual imports. */
+/** Android owns the wakeups. Source checks and OCR use the serialized indexing worker. */
 public final class AutoIndexJob extends JobService {
     static final int PERIODIC = 101, STORAGE_CHANGE = 102;
     private final Handler main = new Handler(Looper.getMainLooper());
