@@ -94,7 +94,7 @@ public final class InboxProvider extends DocumentsProvider {
             lib.db().execSQL("UPDATE docs SET coverage='Queued',hash=NULL WHERE id=?",new Object[]{id});
             try{return ParcelFileDescriptor.open(file,flags,new Handler(Looper.getMainLooper()),err->Indexer.worker.execute(()->{
                 lib.db().execSQL("UPDATE docs SET coverage='Queued',size=?,modified=? WHERE id=?",new Object[]{file.length(),file.lastModified(),id});
-                new Indexer(getContext()).index(Long.parseLong(id));notifyInbox(lib);Indexer.notifyUi("");
+                new Indexer(getContext()).index(Long.parseLong(id));new DuplicateReview(lib).updateFingerprints();notifyInbox(lib);Indexer.notifyUi("");
             }));}catch(IOException e){throw new FileNotFoundException("Cannot open document for writing");}
         }
     }

@@ -17,7 +17,8 @@ final class DuplicateReview {
     DuplicateReview(Library lib){this.lib=lib;}
 
     private static final class Copy {
-        String digest,location,inode;
+        String digest,location,inode,item;
+        long bytes,modified;
         boolean local;
         boolean sameFile(Copy other){
             return location.equals(other.location)||(inode!=null&&inode.equals(other.inode));
@@ -31,6 +32,7 @@ final class DuplicateReview {
             File local=null;
             Uri uri=null;
             Copy copy=new Copy();
+            copy.bytes=Library.num(c,"size");copy.modified=Library.num(c,"modified");copy.item=item;
             if(source==null)local=lib.file(item);
             else if(DeviceScan.SOURCE.equals(source))local=DeviceScan.readable(lib,item);
             else{
@@ -57,35 +59,50 @@ final class DuplicateReview {
         }
     }
 
-    JSONObject scan()throws JSONException{
-        List<Long> ids=new ArrayList<>();
+    // Size is only a prefilter. Read bytes on the indexer worker and cache verified identities.
+    void updateFingerprints(){
+        List<Long> missing=new ArrayList<>(),lengths=new ArrayList<>();
         Map<Long,Integer> sizes=new HashMap<>();
-        List<Long> lengths=new ArrayList<>();
-        try(Cursor c=lib.query("SELECT id,size,tree FROM docs d WHERE available=1 AND "+Library.INCLUDED+" ORDER BY id")){
+        try(Cursor c=lib.query("SELECT d.id,d.size,d.tree,f.id FROM docs d LEFT JOIN fingerprints f ON f.id=d.id "+
+                "WHERE d.available=1 AND d.coverage<>'Queued' AND "+Library.INCLUDED)){
             while(c.moveToNext()){
                 if(DeviceScan.SOURCE.equals(c.getString(2))&&!DeviceScan.active(lib.context))continue;
-                long length=c.getLong(1);sizes.put(length,sizes.getOrDefault(length,0)+1);
-                lengths.add(length);ids.add(c.getLong(0));
+                long size=c.getLong(1);
+                sizes.put(size,sizes.getOrDefault(size,0)+1);
+                if(c.isNull(3)){missing.add(c.getLong(0));lengths.add(size);}
             }
         }
-        Map<String,JSONArray> groups=new LinkedHashMap<>();
-        Set<String> locations=new HashSet<>(),inodes=new HashSet<>();
-        int skipped=0;
-        for(int i=0;i<ids.size();i++){
+        for(int i=0;i<missing.size();i++){
             Indexer.checkpoint();
             if(!sizes.containsKey(-1L)&&sizes.get(lengths.get(i))<2)continue;
-            try{
-                Copy copy=inspect(ids.get(i));
-                if(!locations.add(copy.location)||(copy.inode!=null&&!inodes.add(copy.inode)))continue;
-                groups.computeIfAbsent(copy.digest,k->new JSONArray()).put(ids.get(i).longValue());
-            }catch(java.util.concurrent.CancellationException stopped){throw stopped;}
-            catch(Exception unreadable){skipped++;}
+            long id=missing.get(i);
+            Copy copy;
+            try{copy=inspect(id);}
+            catch(java.util.concurrent.CancellationException stopped){throw stopped;}
+            catch(Exception inaccessible){continue;}
+            lib.db().execSQL("INSERT OR REPLACE INTO fingerprints(id,digest,location,inode) "+
+                "SELECT id,?,?,? FROM docs WHERE id=? AND available=1 AND coverage<>'Queued' AND size=? AND modified=? AND item=?",
+                new Object[]{copy.digest,copy.location,copy.inode,id,copy.bytes,copy.modified,copy.item});
+        }
+    }
+
+    JSONArray groups()throws JSONException{
+        Map<String,JSONArray> groups=new LinkedHashMap<>();
+        Set<String> locations=new HashSet<>(),inodes=new HashSet<>();
+        try(Cursor c=lib.query("SELECT f.digest,d.id,f.location,f.inode,d.tree FROM fingerprints f JOIN docs d ON d.id=f.id "+
+                "WHERE d.available=1 AND f.digest IN (SELECT digest FROM fingerprints GROUP BY digest HAVING count(*)>1) AND "+
+                Library.INCLUDED+" ORDER BY d.id")){
+            while(c.moveToNext()){
+                if(DeviceScan.SOURCE.equals(c.getString(4))&&!DeviceScan.active(lib.context))continue;
+                if(!locations.add(c.getString(2))||(!c.isNull(3)&&!inodes.add(c.getString(3))))continue;
+                groups.computeIfAbsent(c.getString(0),k->new JSONArray()).put(c.getLong(1));
+            }
         }
         JSONArray matches=new JSONArray();
         for(Map.Entry<String,JSONArray> group:groups.entrySet()){
             if(group.getValue().length()>1)matches.put(new JSONObject().put("digest",group.getKey()).put("ids",group.getValue()));
         }
-        return new JSONObject().put("groups",matches).put("skipped",skipped);
+        return matches;
     }
 
     JSONObject clean(long keep,String digest,JSONArray selected)throws JSONException{
@@ -96,7 +113,10 @@ final class DuplicateReview {
                 long id=target.getLong("id");
                 if(id==keep)throw new IOException("This is the copy you chose to keep.");
                 Copy keeper=inspect(keep),candidate=inspect(id);
-                if(!digest.equals(keeper.digest)||!digest.equals(candidate.digest))throw new IOException("Contents changed. Scan for duplicates again.");
+                if(!digest.equals(keeper.digest)||!digest.equals(candidate.digest)){
+                    lib.db().execSQL("DELETE FROM fingerprints WHERE id IN (?,?)",new Object[]{id,keep});
+                    throw new IOException("Contents changed. The linked copies will be checked again.");
+                }
                 if(keeper.sameFile(candidate))throw new IOException("Both entries point to the same file.");
                 if(!(keeper.local&&candidate.local)&&(keeper.inode==null||candidate.inode==null))
                     throw new IOException("The storage provider could not confirm two distinct files.");

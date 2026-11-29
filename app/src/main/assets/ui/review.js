@@ -8,16 +8,35 @@ function smartInbox(){
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(d);
   }
-  let html=back()+title('Smart Inbox',countLabel(pending.length,'document')+' to review')+
+  const suggestions=pending.filter(d=>d.suggestion).length;
+  let html=back()+title('Smart Inbox',countLabel(pending.length,'document')+' to review'+(suggestions?' · '+countLabel(suggestions,'suggested label'):''))+
     button('exclusions','Ignored folders','','link');
   if(!pending.length)return html+'<p class="empty">You’re caught up. Newly discovered documents will appear here.</p>';
   for(const group of groups.values()){
     const first=group[0],source=first.directoryLabel||first.source;
     html+='<section><div class="section-head inbox-group"><h2>'+esc(source)+'</h2>'+
       (first.directory?button('ignoreAsk','Ignore folder',first.id,'link'):'')+'</div>'+
-      group.map(d=>documentRow(d,'')).join('')+'</section>';
+      group.map(d=>documentRow(d,'')+suggestionActions(d)).join('')+'</section>';
   }
   return html;
+}
+function suggestionActions(d){
+  if(!d.suggestion)return '';
+  const key=d.id+'|'+d.suggestion;
+  return '<div class="suggestion"><strong>Suggested · '+esc(d.suggestion)+'</strong><p class="fine">'+esc(d.classificationReason)+'</p>'+
+    '<div class="decision">'+button('confirmSuggestion','Accept',key+'|'+d.suggestion,'btn')+
+    button('changeSuggestion','Change',key,'btn alt')+'</div></div>';
+}
+function confirmSuggestion(value){
+  const [id,expected,label]=value.split('|');
+  const saved=Pocket.resolveSuggestion(Number(id),expected,label);
+  close();reloadModel();render();toast(saved?'Classification saved':'Suggestion changed. Review the current match.');
+}
+function changeSuggestion(value){
+  const [id,expected]=value.split('|'),d=doc(id);
+  if(!d||d.suggestion!==expected){reloadModel();render();return;}
+  modal('Choose classification','<p class="fine">'+esc(d.name)+'</p><div class="stack">'+
+    [...model.labels,'Unclassified'].map(label=>button('confirmSuggestion',label,value+'|'+(label==='Unclassified'?'':label),'btn alt')).join('')+'</div>');
 }
 function exclusions(){
   modal('Ignored folders',(model.excluded||[]).length?model.excluded.map(f=>
@@ -31,37 +50,26 @@ function markReviewed(ids){
   toast(countLabel(ids.length,'document')+' marked reviewed');
 }
 
-let duplicateRequest=0,duplicateReport=null,duplicateBusy=false;
-function scanDuplicates(){
-  duplicateReport=null;duplicateBusy=true;
-  if(route.page!=='Duplicates')go('Duplicates');else render();
-  Pocket.scanDuplicates(++duplicateRequest);
+function copyGroup(id){
+  return (model.copyGroups||[]).find(group=>group.ids.includes(Number(id)));
 }
-function duplicateView(){
-  let html=back()+title('Duplicate review',duplicateBusy?'Checking file contents…':'Identical files in your library');
-  if(duplicateBusy)return html;
-  html+=button('duplicates','Scan again','','link');
-  if(!duplicateReport||duplicateReport.error)return html+'<p class="empty">The scan could not finish. Try again.</p>';
-  let groups=0;
-  duplicateReport.groups.forEach((group,i)=>{
-    const files=group.ids.map(doc).filter(d=>d&&d.available);
-    if(files.length<2)return;
-    groups++;
-    html+='<section class="duplicate-set"><div class="section-head"><h2>'+files.length+' copies'+'</h2>'+
-      button('chooseCopy','Review copies',i,'link')+'</div>'+files.map(copyLine).join('')+'</section>';
-  });
-  if(!groups)html+='<p class="empty">No identical copies found among the files checked.</p>';
-  if(duplicateReport.skipped)html+='<p class="fine">'+countLabel(duplicateReport.skipped,'file')+' could not be checked.</p>';
-  return html;
+function linkedCopies(d){
+  const group=copyGroup(d.id);
+  if(!group)return '';
+  const others=group.ids.filter(id=>id!==d.id).map(doc).filter(file=>file&&file.available);
+  if(!others.length)return '';
+  return '<section class="linked-copies"><h2>Identical copies</h2>'+others.map(file=>
+    '<button class="linked-copy" '+act('detail',file.id)+'>'+copyLine(file)+icon('arrow')+'</button>').join('')+'</section>';
 }
 function copyLine(d){
   return '<div class="copy-line">'+badge(d)+'<span class="file-info"><strong>'+esc(d.name)+'</strong><span class="sub">'+
     esc(d.deleteLocation||d.source)+' · '+esc(d.size)+'</span></span></div>';
 }
-function chooseCopy(index){
-  const group=duplicateReport.groups[index];
+function chooseCopy(id){
+  const group=copyGroup(id);
+  if(!group){close();render();return;}
   const files=group.ids.map(doc).filter(d=>d&&d.available);
-  if(files.length<2){scanDuplicates();return;}
+  if(files.length<2){close();render();return;}
   modal('Choose the copy to keep','<form id="keep-copy">'+files.map(d=>'<label class="check"><input type="radio" required name="keep" value="'+d.id+'">'+copyLine(d)+'</label>').join('')+
     '<button class="btn full">Review removal</button></form>');
   document.querySelector('#keep-copy').onsubmit=event=>{
@@ -75,18 +83,14 @@ function chooseCopy(index){
       deleting=true;
       sheetBody.innerHTML='<h2 id="sheet-title">Verifying and removing copies…</h2>';
       const selected=others.map(d=>({id:d.id,name:d.name,stamp:d.stamp,bytes:d.bytes}));
-      Pocket.cleanDuplicates(duplicateRequest,keep,group.digest,JSON.stringify(selected));
+      Pocket.cleanDuplicates(keep,group.digest,JSON.stringify(selected));
     };
   };
 }
-window.duplicatesFound=(request,report)=>{
-  if(request!==duplicateRequest)return;
-  duplicateBusy=false;duplicateReport=report;
-  if(route.page==='Duplicates')render();
-};
-window.duplicatesCleaned=(request,report)=>{
+window.duplicatesCleaned=(keep,report)=>{
   deleting=false;close();reloadModel();
-  if(route.page==='Duplicates')scanDuplicates();
+  if(route.page==='Detail'&&!doc(route.id)&&doc(keep))route.id=keep;
+  render();
   if(report.error)toast(report.error);
   else if(report.failures.length)modal('Cleanup result','<p>'+report.deleted+' removed</p>'+report.failures.map(f=>
     '<div class="copy-line"><span><strong>'+esc(f.name)+'</strong><span class="sub">'+esc(f.reason)+'</span></span></div>').join('')+button('close','Done','','btn full'));
@@ -94,7 +98,8 @@ window.duplicatesCleaned=(request,report)=>{
   if(welcomeAfterDelete){welcomeAfterDelete=false;window.showPocketWelcome();}
 };
 Object.assign(actions,{
-  smartInbox:()=>go('Smart Inbox'),duplicates:scanDuplicates,chooseCopy,exclusions,
+  confirmSuggestion,changeSuggestion,
+  smartInbox:()=>go('Smart Inbox'),chooseCopy,exclusions,
   reviewOne:id=>markReviewed([Number(id)]),reviewSelected:()=>markReviewed([...route.chosen]),
   ignoreAsk:id=>{
     const d=doc(id);if(!d||!d.directory)return;

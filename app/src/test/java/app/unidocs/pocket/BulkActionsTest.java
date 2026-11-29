@@ -69,14 +69,56 @@ public class BulkActionsTest {
             old.execSQL("INSERT INTO pending_delete VALUES(42)");
         }
     }
+    @Test public void previousVersionQueuesExistingDocumentsWithoutResettingManualChoices(){
+        try(android.database.sqlite.SQLiteDatabase old=android.database.sqlite.SQLiteDatabase.create(null)){
+            old.execSQL("CREATE TABLE docs(rules INTEGER, reason TEXT,override TEXT,reviewed INTEGER)");
+            old.execSQL("INSERT INTO docs VALUES(1,'old explanation','Letters',1)");
+            lib.onUpgrade(old,6,7);
+            try(Cursor c=old.rawQuery("SELECT rules,suggestion,reason,override,reviewed FROM docs",null)){
+                assertTrue(c.moveToFirst());
+                assertEquals(0,c.getInt(0));assertEquals("",c.getString(1));assertEquals("",c.getString(2));
+                assertEquals("Letters",c.getString(3));assertEquals(1,c.getInt(4));
+            }
+        }
+    }
+    @Test public void upgradeQueuesSuggestionsAndReviewUpdatesTheSearchIndex()throws Exception{
+        JSONObject before=imported("April_payslip.md","Private attachment");
+        long id=before.getLong("id");
+        assertEquals("",before.getString("label"));
+        assertEquals("Payslip",before.getString("suggestion"));
+        assertEquals(0,lib.search("Finance").length());
+        // Model a previously reviewed row and rebuild from its cached text, as during an upgrade.
+        lib.db().execSQL("UPDATE docs SET reviewed=1,rules=0,label='Finance',suggestion='' WHERE id=?",new Object[]{id});
+        lib.updateClassification();
+        JSONObject pending=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertFalse(pending.getBoolean("reviewed"));assertEquals("Payslip",pending.getString("suggestion"));
+        lib.reviewed(new JSONArray().put(id));indexer.index(id);
+        assertTrue(lib.snapshot().getJSONArray("docs").getJSONObject(0).getBoolean("reviewed"));
+        assertFalse(lib.chooseLabel(id,"Receipt","Invoice"));
+        assertTrue(lib.chooseLabel(id,"Payslip","Payslip"));
+        assertFalse(lib.chooseLabel(id,"Bank statement","Payslip"));
+        indexer.index(id);lib.close();
+        JSONObject accepted=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals("Payslip",accepted.getString("label"));assertEquals("Finance",accepted.getString("group"));
+        assertEquals("",accepted.getString("suggestion"));assertTrue(accepted.getBoolean("reviewed"));
+        assertEquals(1,lib.search("Finance").length());
+
+        long changed=imported("insurance-policy.md","Different attachment").getLong("id");
+        assertTrue(lib.chooseLabel(changed,"Legal","Insurance policy"));
+        indexer.index(changed);assertEquals(1,lib.search("Legal").length());
+        long declined=imported("tax_return.md","One more attachment").getLong("id");
+        assertTrue(lib.chooseLabel(declined,"","Tax return"));indexer.index(declined);
+        JSONObject uncategorized=lib.snapshot().getJSONArray("docs").getJSONObject(0);
+        assertEquals("",uncategorized.getString("label"));assertEquals("",uncategorized.getString("suggestion"));
+    }
     @Test public void categoriesAndCachedReclassificationPreserveManualLabels()throws Exception{
         String[][] cases={
-            {"Bank statement with closing balance","Finance"},{"Passport nationality and date of birth","Identity"},
+            {"Bank statement with closing balance","Bank statement"},{"Passport nationality and date of birth","Identity"},
             {"Dear Meera, Here is your update. Yours sincerely","Letters"},{"Research paper abstract and references","Articles"},
             {"Course outline with learning outcomes","Education"},{"Lease agreement between the parties","Legal"},
             {"Trip itinerary with scheduled departure","Travel"},{"A note about my day",""}
         };
-        for(String[] example:cases)assertEquals(example[1],Classifier.classify("attachment.md",example[0])[0]);
+        for(String[] example:cases)assertEquals(example[1],Classifier.classify("attachment.md",example[0]).label);
         JSONObject a=imported("a.md","Bank statement with opening balance"),b=imported("b.md","Passport nationality");
         lib.override(a.getLong("id"),"Legal");
         lib.db().execSQL("UPDATE docs SET rules=0,label=''");

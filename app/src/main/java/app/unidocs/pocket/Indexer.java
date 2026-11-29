@@ -93,7 +93,7 @@ final class Indexer {
             lib.indexed(id,name,result,Classifier.classify(name,result.text));
         }catch(Exception e){
             if(datesOnly)return;
-            try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),new String[]{"",""});}
+            try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),Classifier.classify(Library.str(c,"name"),""));}
         }finally{if(temporary!=null)temporary.delete();}
     }
     static void checkpoint(){
@@ -124,12 +124,14 @@ final class Indexer {
         lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Connected')",new Object[]{tree.toString(),name});
         AutoIndexJob.configure(lib);
         scan(tree);
+        new DuplicateReview(lib).updateFingerprints();
     }
     void refresh(){
         List<Uri> trees=new ArrayList<>();
         try(Cursor c=lib.query("SELECT uri FROM sources WHERE uri<>?",DeviceScan.SOURCE)){while(c.moveToNext())trees.add(Uri.parse(c.getString(0)));}
         for(Uri tree:trees)scan(tree);
         new DeviceScan(this).scan();
+        new DuplicateReview(lib).updateFingerprints();
     }
     void markMissing(String source,Set<Long> found){
         try(Cursor c=lib.query("SELECT id FROM docs WHERE tree=?",source)){

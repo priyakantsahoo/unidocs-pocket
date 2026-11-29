@@ -118,6 +118,7 @@ public final class MainActivity extends Activity {
                 try{if(indexer.importFile(uri).equals("Already in Pocket"))existing++;else saved++;}
                 catch(Exception e){failed++;}
             }
+            new DuplicateReview(lib).updateFingerprints();
             InboxProvider.notifyInbox(lib);
             Indexer.notifyUi(saved+" saved"+(existing>0?" · "+existing+" already in Pocket":"")+(failed>0?" · "+failed+" unsupported or unreadable":""));
         });
@@ -152,7 +153,7 @@ public final class MainActivity extends Activity {
     }
     private void enableDeviceScan(){
         DeviceScan.select(this,true);toast("Scanning documents on this device…");
-        work(()->{AutoIndexJob.configure(lib);new DeviceScan(indexer).scan();});main.post(refresh);
+        work(()->{AutoIndexJob.configure(lib);new DeviceScan(indexer).scan();new DuplicateReview(lib).updateFingerprints();});main.post(refresh);
     }
     private void permissionScreen(boolean enabling){
         if(!DeviceScan.supported())return;
@@ -185,9 +186,6 @@ public final class MainActivity extends Activity {
             handoff(chooser,-1);
         }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
     }
-    private void duplicateResult(String callback,int request,JSONObject report){
-        runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window."+callback+"("+request+","+report+")",null);});
-    }
     public final class Bridge {
         @JavascriptInterface public void reviewDocuments(String ids)throws JSONException{lib.reviewed(new JSONArray(ids));}
         @JavascriptInterface public void ignoreDirectory(long id){lib.ignoreFolder(id);}
@@ -195,20 +193,16 @@ public final class MainActivity extends Activity {
             lib.db().delete("excluded","directory=?",new String[]{key});
             work(indexer::refresh);
         }
-        @JavascriptInterface public void scanDuplicates(int request){
+        @JavascriptInterface public void cleanDuplicates(long keep,String digest,String items){
             work(()->{
                 JSONObject report;
-                try{report=new DuplicateReview(lib).scan();}
-                catch(Exception e){report=new JSONObject().put("error","Scan could not finish. Try again.");}
-                duplicateResult("duplicatesFound",request,report);
-            });
-        }
-        @JavascriptInterface public void cleanDuplicates(int request,long keep,String digest,String items){
-            work(()->{
-                JSONObject report;
-                try{report=new DuplicateReview(lib).clean(keep,digest,new JSONArray(items));}
-                catch(Exception e){report=new JSONObject().put("error","Cleanup was interrupted. Scan again.");}
-                duplicateResult("duplicatesCleaned",request,report);
+                try{
+                    DuplicateReview review=new DuplicateReview(lib);
+                    report=review.clean(keep,digest,new JSONArray(items));
+                    review.updateFingerprints();
+                }catch(Exception e){report=new JSONObject().put("error","Cleanup was interrupted. Check the file locations.");}
+                JSONObject result=report;
+                runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.duplicatesCleaned("+keep+","+result+")",null);});
             });
         }
         @JavascriptInterface public boolean setFavorite(long id,boolean favorite){return lib.setFavorite(id,favorite);}
@@ -255,6 +249,9 @@ public final class MainActivity extends Activity {
                 JSONObject report=new FileDeletion(lib).delete(new JSONArray(items));
                 runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.bulkDeleted && window.bulkDeleted("+report+")",null);});
             });
+        }
+        @JavascriptInterface public boolean resolveSuggestion(long id,String expected,String label){
+            return lib.chooseLabel(id,label,expected);
         }
         @JavascriptInterface public void label(long id,String value){lib.override(id,value);}
     }

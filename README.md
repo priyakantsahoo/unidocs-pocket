@@ -14,11 +14,11 @@ Pocket checks connected folders and device scanning sources when the app returns
 
 ## Smart Inbox and duplicate review
 
-Open **Library → Smart Inbox** to review newly discovered documents by source folder. Long-press a document, select others, and choose **Mark reviewed** or **Move to folder**. Filing a document also marks it reviewed. On upgrade, existing library entries start as reviewed.
+Tap the **Smart Inbox** tray icon in the Library header to review newly discovered documents by source folder. The badge shows how many documents are waiting. Long-press a document, select others, and choose **Mark reviewed** or **Move to folder**. Filing a document also marks it reviewed.
 
 **Ignore folder** hides a physical source folder and its subfolders from the library, search, and duplicate review. Scans skip those folders. The originals, favorites and logical folder assignments stay in place. Use **Ignored folders → Restore** to include the folder again.
 
-Open **Library → Duplicate review** to check available files locally. Pocket compares SHA-256 fingerprints, including files with different names. Choose the copy to keep, review the paths, and confirm before removing other copies. Pocket rechecks contents and storage access before deletion and reports any copies it could not safely remove.
+Pocket automatically checks available files for identical content during imports and source indexing. Document details list matching copies with their names and locations. Tap a copy to open its details. To remove extras, use the document menu and choose **Manage identical copies**. Pocket rechecks the files before confirmed deletion.
 
 ## Favorites, sorting and selection
 
@@ -26,7 +26,7 @@ Tap a star beside a document to add it to **Favorites**. Tap the filled star to 
 
 The default order shows documents you have yet to open in Pocket, newest document date first, followed by opened documents, most recently opened first. Pocket records an opening when you choose a viewer from **Open**. The library preview makes room for both groups.
 
-Use the sort control above a document list to order by name, document date, file size or document type, in either direction. Pocket remembers this choice across lists and launches. Recently Added contains the five most recent additions to Pocket.
+Use the sort control above a document list to order by name, document date, file size or document type, in either direction. Pocket remembers this choice across lists and launches.
 
 Document dates use the embedded last-save timestamp in PDF, DOCX, XLSX and PPTX files, then their embedded creation timestamp, then the source file’s last-modified time. Details show which date supplied the value. Pocket omits missing dates from lists and details. Undated files sort after dated files in either direction. After an upgrade, Pocket checks existing accessible files in the background. For older inbox copies without an embedded date, importing the original again can supply a missing source timestamp.
 
@@ -42,14 +42,20 @@ Android grants broad read/write access through this setting. Automatic scans rea
 
 ## Classification and search
 
-SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
+Pocket classifies documents offline using filenames, headings and distinct supporting fields. It scores every category. Strong matches with a clear lead receive an automatic label. A filename alone, a close contest or several supporting fields without a clear title can produce a suggestion. Files without enough evidence remain unclassified.
 
-| File format | Content search in 0.1.7 |
+Open **Library → Smart Inbox** to review a suggested label and its short explanation. **Accept** saves the suggestion. **Change** lets you choose any label, including **Unclassified**. Either choice marks the file reviewed and persists across rescans. **Mark reviewed** dismisses the current suggestion without applying a label.
+
+Finance groups Invoice, Receipt, Bank statement, Payslip, Tax return and Insurance policy. Travel groups Ticket and Booking. Other categories include Identity, Letters, Articles, Education and Legal. After an upgrade, Pocket reassesses previously indexed content in the background. Newly uncertain matches can appear in Smart Inbox. Manual labels remain authoritative.
+
+SQLite FTS4 indexes filenames, confirmed or automatic labels and extractable text. Searches match word prefixes. Document details show the reason for an automatic classification. Matched excerpts appear in search results.
+
+| File format | Content search in 0.1.8 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |
 | Markdown, HTML | Markdown content and visible HTML text |
-| DOC, XLS, PPT, image-only or protected PDF | Filename search and manual labeling |
+| DOC, XLS, PPT, image-only or protected PDF | Filename search and filename-based suggestions |
 
 Pocket skips plain-text files, including .txt system logs. Updating removes their previous catalog and search entries. Previously imported TXT copies can still be read from **Android Files → Unidocs Pocket**.
 

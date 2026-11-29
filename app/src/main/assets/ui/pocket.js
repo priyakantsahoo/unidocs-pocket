@@ -1,6 +1,7 @@
 "use strict";
 
 const paths = {
+  inbox:'<path fill="#d4ecec" d="m3 14 2.8-5.2h12.4L21 14v4a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 18z"/><path fill="#fff" d="M7 13.7V4.9c0-.8.6-1.4 1.4-1.4H15l2 2v8.2"/><path d="M10 7h4m-4 3h4"/><path fill="#b8dcdd" d="M3 14h5l1.5 2h5l1.5-2h5v4a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 18z"/>',
   favorites:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>',
   sort:'<path d="M4 5h15M4 10h11M4 15h7m7-5v10m-3-3 3 3 3-3"/>',
   open:'<path d="M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
@@ -154,8 +155,6 @@ function welcome(){
 }
 function home(){
   return '<button class="searchbox" '+act('goSearch')+'>'+icon('search')+'Search your documents…</button>'+tiles()+
-    '<button class="recent" '+act('recent')+'><span class="recent-icon">'+icon('word')+'</span><span><strong>Recently Added</strong><small>View your latest documents</small></span>'+icon('arrow')+'</button>'+
-    '<div class="review-tools">'+button('smartInbox','Smart Inbox · '+docs().filter(d=>!d.reviewed&&d.available).length,'','btn alt')+button('duplicates','Duplicate review','','btn alt')+'</div>'+
     subhead('All Documents','all','','See all')+(docs().length?rows(docs(),'',6):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
 }
 function folders(){
@@ -175,6 +174,13 @@ function render(){
   const hour=new Date().getHours();
   const greeting=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
   document.querySelector('.identity').innerHTML=p==='Library'?'<span class="greeting">'+greeting+'</span><strong>Reader <span aria-hidden="true">👋</span></strong>':'<span class="app-wordmark"><b class="pocket-mark" aria-hidden="true"></b>Unidocs Pocket</span>';
+  const inbox=document.querySelector('#header-inbox');
+  inbox.hidden=p!=='Library';
+  if(p==='Library'){
+    const pending=docs().filter(d=>d.available&&!d.reviewed).length;
+    inbox.setAttribute('aria-label','Smart Inbox · '+pending);
+    inbox.innerHTML=icon('inbox')+(pending?'<span class="inbox-count" aria-hidden="true">'+(pending>99?'99+':pending)+'</span>':'');
+  }
   document.querySelector('#header-add').hidden=p!=='Library';
   document.querySelector('#sources').hidden=p==='Selection';
   const top=trail[0]?.page||p;
@@ -182,7 +188,6 @@ function render(){
   if(p==='Welcome')screen.innerHTML=welcome();
   else if(p==='Library')screen.innerHTML=home();
   else if(p==='Smart Inbox')screen.innerHTML=smartInbox();
-  else if(p==='Duplicates')screen.innerHTML=duplicateView();
   else if(p==='Favorites'){
     const favorites=docs().filter(d=>d.favorite);
     screen.innerHTML=title('Favorites',countLabel(favorites.length,'document'))+
@@ -195,12 +200,11 @@ function render(){
     const d=doc(route.id);
     if(!d){tab('Library');return;}
     const date=fileDate(d);
-    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+'<dl class="facts">'+[...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
+    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1>'+documentActions(d.id)+linkedCopies(d)+'<dl class="facts">'+[...(date?[[d.dateKind,date]]:[]),['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Classification',d.label?(d.group!==d.label?d.group+' · ':'')+d.label:'Unclassified'],...(d.label&&d.classificationReason?[['Why this label',d.classificationReason]]:[]),['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+button('label','Change label',d.id,'link')+button('export','Save a copy to…',d.id,'link');
   } else if(p==='Selection'){renderSelection();
   } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
   else {
     let list=docs(), label=p;
-    if(p==='Recently Added')list=list.slice(0,5);
     if(p==='Folder'){label=route.value;list=list.filter(d=>d.folders.includes(label));}
     if(p==='Label'){label=route.value;list=list.filter(d=>d.label===label||d.group===label);}
     if(p==='Type'){label=route.value;list=list.filter(d=>d.type===label);}
@@ -250,7 +254,7 @@ window.pocketBack=()=>{
   return false;
 };
 const actions={
-  start:()=>tab('Library'),welcome:()=>{close();tab('Welcome');},recent:()=>go('Recently Added'),
+  start:()=>tab('Library'),welcome:()=>{close();tab('Welcome');},
   close,tab,back:()=>{route=trail.pop()||{page:'Library'};render();screen.scrollTop=0;screen.focus();},goSearch:()=>{tab('Search');document.querySelector('#query').focus();},
   types:()=>go('Types'),type:t=>go('Type',{value:t}),all:()=>go('All documents'),unfiled:()=>go('Unfiled'),folder:f=>go('Folder',{value:f}),
   favorite:id=>{
@@ -271,7 +275,7 @@ const actions={
   category:value=>go('Label',{value}),
   label:id=>modal('Document classification','<p class="fine">Your choice is kept when the file is indexed again.</p><div class="stack">'+[...model.labels,'Unclassified'].map(label=>button('setLabel',label,Number(id)+'|'+label,'btn alt')).join('')+'</div>'),
   setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);reloadModel();close();render();},
-  menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
+  menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+(copyGroup(id)?option('chooseCopy','folders','Manage identical copies','Choose a copy to keep',id):'')+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
   add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),

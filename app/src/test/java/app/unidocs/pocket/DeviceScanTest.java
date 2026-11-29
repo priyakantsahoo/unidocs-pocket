@@ -125,6 +125,39 @@ public class DeviceScanTest {
         DeviceScan.select(lib.context,false);
     }
 
+    @Test public void linkedCopiesFollowFileChangesAndExcludedFolders()throws Exception{
+        Library lib=Library.get(RuntimeEnvironment.getApplication());
+        File root=mountPrimaryVolume(lib.context);
+        ManagerEnvironment.granted=true;
+        DeviceScan.select(lib.context,true);
+        try{
+            create(root,"Download/first.md","same");
+            File second=create(root,"Documents/second.md","same");
+            Indexer indexer=new Indexer(lib.context);
+            indexer.refresh();
+            assertEquals(1,lib.snapshot().getJSONArray("copyGroups").length());
+            long stamp=second.lastModified();
+            create(root,"Documents/second.md","edit");
+            assertTrue(second.setLastModified(stamp+3000));
+            indexer.refresh();
+            assertEquals(0,lib.snapshot().getJSONArray("copyGroups").length());
+            create(root,"Documents/second.md","same");
+            assertTrue(second.setLastModified(stamp+6000));
+            indexer.refresh();
+            assertEquals(1,lib.snapshot().getJSONArray("copyGroups").length());
+            lib.ignoreFolder(lib.idFor("item",second.getCanonicalPath()));
+            assertEquals(0,lib.snapshot().getJSONArray("copyGroups").length());
+            lib.db().delete("excluded","directory=?",new String[]{second.getParentFile().getCanonicalPath()+"/"});
+            indexer.refresh();
+            assertEquals(1,lib.snapshot().getJSONArray("copyGroups").length());
+            Files.delete(second.toPath());
+            indexer.refresh();
+            assertEquals(0,lib.snapshot().getJSONArray("copyGroups").length());
+        }finally{
+            DeviceScan.select(lib.context,false);
+        }
+    }
+
     @Test public void duplicateCleanupChecksBothCopiesAndPreservesTheKeeper()throws Exception{
         Library lib=Library.get(RuntimeEnvironment.getApplication());
         File root=mountPrimaryVolume(lib.context);
@@ -132,12 +165,12 @@ public class DeviceScanTest {
         File keep=create(root,"Download/first.md","same");
         File remove=create(root,"Documents/renamed.md","same");
         File separate=create(root,"Documents/other.md","diff");
-        new DeviceScan(new Indexer(lib.context)).scan();
+        new Indexer(lib.context).refresh();
         long keepId=lib.idFor("item",keep.getCanonicalPath()),removeId=lib.idFor("item",remove.getCanonicalPath());
         DuplicateReview review=new DuplicateReview(lib);
-        JSONObject scan=review.scan();
-        assertEquals(scan.toString(),1,scan.getJSONArray("groups").length());
-        JSONObject group=scan.getJSONArray("groups").getJSONObject(0);
+        JSONArray groups=lib.snapshot().getJSONArray("copyGroups");
+        assertEquals(groups.toString(),1,groups.length());
+        JSONObject group=groups.getJSONObject(0);
         assertEquals(2,group.getJSONArray("ids").length());
         String digest=group.getString("digest");
         JSONArray selected=new JSONArray().put(new JSONObject().put("id",removeId).put("name","renamed.md")
@@ -149,7 +182,7 @@ public class DeviceScanTest {
         assertEquals(1,review.clean(removeId,digest,selected).getJSONArray("failures").length());
         assertEquals(1,review.clean(keepId,digest,selected).getInt("deleted"));
         assertTrue(keep.exists());assertFalse(remove.exists());assertTrue(separate.exists());
-        assertEquals(0,review.scan().getJSONArray("groups").length());
+        assertEquals(0,lib.snapshot().getJSONArray("copyGroups").length());
         DeviceScan.select(lib.context,false);
     }
 
