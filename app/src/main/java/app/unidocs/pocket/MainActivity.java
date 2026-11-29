@@ -1,0 +1,175 @@
+package app.unidocs.pocket;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.*;
+import android.view.View;
+import android.webkit.*;
+import android.widget.Toast;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+
+public final class MainActivity extends Activity {
+    private static final int FILES=1,TREE=2,EXPORT=3;
+    private static final String ORIGIN="https://pocket.invalid/";
+    private WebView web;
+    private Library lib;
+    private Indexer indexer;
+    private long exportId=-1;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Runnable refresh=()->{if(web!=null)web.evaluateJavascript("window.refreshPocket && refreshPocket()",null);};
+    private final Indexer.Listener listener=message->main.post(()->{
+        if(isDestroyed())return;
+        if(!message.isEmpty())toast(message);
+        main.removeCallbacks(refresh);main.postDelayed(refresh,140);
+    });
+    private interface Job {void run() throws Exception;}
+    private void work(Job job){
+        Indexer.worker.execute(()->{try{job.run();}catch(Exception e){Indexer.notifyUi("Could not complete this action. "+message(e));}finally{Indexer.notifyUi("");}});
+    }
+    private static String message(Exception e){return e.getMessage()==null?"Check file access and try again.":e.getMessage();}
+    private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);lib=Library.get(this);indexer=new Indexer(this);
+        if(state!=null)exportId=state.getLong("exportId",-1);
+        web=new WebView(this);web.setBackgroundColor(Color.rgb(167,223,230));setContentView(web);
+        if(Build.VERSION.SDK_INT>=30){
+            web.setOnApplyWindowInsetsListener((v,i)->{
+                android.graphics.Insets bars=i.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()|android.view.WindowInsets.Type.ime());
+                if(Build.VERSION.SDK_INT>=35)v.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+                return i;
+            });
+        }
+        WebSettings settings=web.getSettings();settings.setJavaScriptEnabled(true);
+        settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setBlockNetworkLoads(true);
+        web.addJavascriptInterface(new Bridge(),"Pocket");
+        web.setWebViewClient(new WebViewClient(){
+            public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
+            public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
+                String url=request.getUrl().toString();String asset=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
+                if(Arrays.asList("index.html","pocket.css","format-icons.js","pocket.js","welcome.webp").contains(asset)){
+                    String type=asset.endsWith(".html")?"text/html":asset.endsWith(".css")?"text/css":asset.endsWith(".webp")?"image/webp":"application/javascript";
+                    try{return new WebResourceResponse(type,asset.endsWith(".webp")?null:"UTF-8",getAssets().open("ui/"+asset));}catch(IOException ignored){}
+                }
+                return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+            }
+        });
+        web.loadUrl(ORIGIN+"index.html");
+        Indexer.listener=listener;work(()->{indexer.resume();indexer.refresh();});
+        receive(getIntent());
+    }
+    @Override protected void onResume(){super.onResume();Indexer.listener=listener;main.post(refresh);}
+    @Override protected void onDestroy(){
+        if(Indexer.listener==listener)Indexer.listener=null;main.removeCallbacksAndMessages(null);
+        if(web!=null){web.removeJavascriptInterface("Pocket");web.destroy();web=null;}
+        super.onDestroy();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putLong("exportId",exportId);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);receive(intent);}
+    @Override public void onBackPressed(){web.evaluateJavascript("typeof pocketBack==='function' && pocketBack()",result->{if(!"true".equals(result))finish();});}
+    private void receive(Intent intent){
+        if(intent==null)return;String action=intent.getAction();
+        if(!Intent.ACTION_SEND.equals(action)&&!Intent.ACTION_SEND_MULTIPLE.equals(action))return;
+        LinkedHashSet<Uri> items=new LinkedHashSet<>();
+        if(Intent.ACTION_SEND.equals(action)){
+            Object stream=intent.getParcelableExtra(Intent.EXTRA_STREAM);if(stream instanceof Uri)items.add((Uri)stream);
+        }else{
+            ArrayList<?> streams=intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if(streams!=null)for(Object item:streams)if(item instanceof Uri)items.add((Uri)item);
+        }
+        collect(intent,items);String text=intent.getStringExtra(Intent.EXTRA_TEXT);
+        if(items.isEmpty()&&(text==null||text.isEmpty()))return;
+        new AlertDialog.Builder(this).setTitle("Save to Pocket?")
+            .setMessage(items.isEmpty()?"Keep this text in your Pocket inbox.":"Keep "+items.size()+" shared document(s) in your Pocket inbox.")
+            .setNegativeButton("Cancel",(d,w)->setIntent(new Intent()))
+            .setPositiveButton("Save",(d,w)->{
+                setIntent(new Intent());getSharedPreferences("ui",0).edit().putBoolean("started",true).apply();
+                if(items.isEmpty())work(()->{
+                    try(InputStream in=new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))){
+                        Indexer.notifyUi(indexer.importStream("Shared text.txt",Formats.TXT,in));}
+                });else imports(items);
+            }).show();
+    }
+    private static void collect(Intent intent,Set<Uri> items){
+        ClipData clip=intent.getClipData();
+        if(clip!=null)for(int i=0;i<clip.getItemCount();i++){Uri uri=clip.getItemAt(i).getUri();if(uri!=null)items.add(uri);}
+        if(intent.getData()!=null)items.add(intent.getData());
+    }
+    private void imports(Set<Uri> uris){
+        toast("Importing documents…");
+        work(()->{
+            int saved=0,existing=0,failed=0;
+            for(Uri uri:uris){
+                try{if(indexer.importFile(uri).equals("Already in Pocket"))existing++;else saved++;}
+                catch(Exception e){failed++;}
+            }
+            InboxProvider.notifyInbox(lib);
+            Indexer.notifyUi(saved+" saved"+(existing>0?" · "+existing+" already in Pocket":"")+(failed>0?" · "+failed+" unsupported or unreadable":""));
+        });
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null)return;
+        Uri uri=data.getData();
+        if(request==FILES){Set<Uri> uris=new LinkedHashSet<>();collect(data,uris);imports(uris);}
+        if(request==TREE&&uri!=null){work(()->{
+            if(InboxProvider.AUTH.equals(uri.getAuthority()))throw new IOException("Pocket already indexes its inbox.");
+            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);indexer.connect(uri);
+        });}
+        if(request==EXPORT&&uri!=null){
+            long id=exportId;exportId=-1;work(()->{
+                try(Cursor c=lib.document(id)){if(!c.moveToFirst())throw new FileNotFoundException();
+                    Uri source=lib.uri(c);
+                    if(source.equals(uri))throw new IOException("Choose a different destination.");
+                    try(InputStream in=getContentResolver().openInputStream(source);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                        Indexer.copy(in,out,Long.MAX_VALUE,null);
+                    }
+                    Indexer.notifyUi("Copy saved");
+                }
+            });
+        }
+    }
+    private void documentAction(String action,long id){
+        try(Cursor c=lib.document(id)){
+            if(!c.moveToFirst())throw new FileNotFoundException();Uri uri=lib.uri(c);
+            String mime=Formats.valueOf(Library.str(c,"format")).mime,name=Library.str(c,"name");
+            if("export".equals(action)){
+                exportId=id;startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,name),EXPORT);return;
+            }
+            Intent send;
+            if("open".equals(action))send=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime);
+            else send=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri);
+            send.setClipData(ClipData.newRawUri(name,uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send,"open".equals(action)?"Open document":"Share a copy"));
+        }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
+    }
+    public final class Bridge {
+        @JavascriptInterface public String state(){try{return lib.snapshot().toString();}catch(Exception e){throw new IllegalStateException(e);}}
+        @JavascriptInterface public void start(){getSharedPreferences("ui",0).edit().putBoolean("started",true).apply();}
+        @JavascriptInterface public String search(String q){try{return lib.search(q).toString();}catch(Exception e){return "[]";}}
+        @JavascriptInterface public String excerpt(long id){return lib.excerpt(id);}
+        @JavascriptInterface public void picker(boolean tree){runOnUiThread(()->{
+            try{
+                Intent i=new Intent(tree?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT);
+                if(!tree)i.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+                i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);startActivityForResult(i,tree?TREE:FILES);
+            }catch(ActivityNotFoundException e){toast("A system document picker is required.");}
+        });}
+        @JavascriptInterface public void refreshSources(){work(()->{indexer.resume();indexer.refresh();Indexer.notifyUi("Library refreshed");});}
+        @JavascriptInterface public void document(String action,long id){runOnUiThread(()->documentAction(action,id));}
+        @JavascriptInterface public String folder(String op,String original,String name){
+            try{
+                if(!op.equals("remove")&&(name.trim().isEmpty()||name.length()>60))return "Use a name between 1 and 60 characters.";
+                if(op.equals("create"))lib.db().execSQL("INSERT INTO folders(name) VALUES(?)",new Object[]{name});
+                if(op.equals("rename"))lib.db().execSQL("UPDATE folders SET name=? WHERE name=?",new Object[]{name,original});
+                if(op.equals("remove"))lib.db().delete("folders","name=?",new String[]{original});
+                return "";
+            }catch(Exception e){return "That folder name is already in use.";}
+        }
+        @JavascriptInterface public void file(long id,String folders)throws JSONException{lib.memberships(id,new JSONArray(folders));}
+        @JavascriptInterface public void label(long id,String value){lib.override(id,value);}
+    }
+}

@@ -1,0 +1,144 @@
+package app.unidocs.pocket;
+
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.provider.OpenableColumns;
+import java.io.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+
+final class Indexer {
+    static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    interface Listener {void changed(String message);}
+    static volatile Listener listener;
+    static void notifyUi(String message){Listener current=listener;if(current!=null)current.changed(message);}
+    final Library lib; final ContentResolver resolver;
+    Indexer(Context c){lib=Library.get(c);resolver=c.getContentResolver();}
+    static long copy(InputStream in,OutputStream out,long limit,MessageDigest digest)throws IOException{
+        if(in==null||out==null)throw new IOException("Cannot open file");
+        byte[] buf=new byte[32768];long size=0;int n;
+        while((n=in.read(buf))!=-1){
+            size+=n;if(size>limit)throw new IOException("File exceeds text indexing limit");
+            out.write(buf,0,n);if(digest!=null)digest.update(buf,0,n);
+        }
+        return size;
+    }
+    String importFile(Uri uri)throws Exception{
+        if(!"content".equals(uri.getScheme()))throw new IOException("Choose a document from the system picker");
+        String name=null;
+        try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
+        if(name==null)name="Document";
+        Formats format=Formats.detect(name,resolver.getType(uri));
+        if(format==null)throw new IOException("Unsupported file type");
+        try(InputStream in=resolver.openInputStream(uri)){return importStream(name,format,in);}
+    }
+    String importStream(String name,Formats format,InputStream in)throws Exception{
+        String key=UUID.randomUUID().toString();
+        File file=lib.file(key);boolean saved=false;
+        try{
+            MessageDigest sha=MessageDigest.getInstance("SHA-256");long size;
+            try(OutputStream out=new FileOutputStream(file)){size=copy(in,out,Long.MAX_VALUE,sha);}
+            StringBuilder hex=new StringBuilder();
+            for(byte b:sha.digest())hex.append(String.format(Locale.ROOT,"%02x",b));
+            if(lib.idFor("hash",hex.toString())!=-1)return "Already in Pocket";
+            long id=lib.insert(key,null,name,format,size,System.currentTimeMillis(),hex.toString());
+            saved=true;notifyUi("");index(id);return "Saved to Pocket";
+        }finally{if(!saved)file.delete();}
+    }
+    void index(long id){
+        File temporary=null;
+        try(Cursor c=lib.document(id)){
+            if(!c.moveToFirst())return;
+            String name=Library.str(c,"name"), item=Library.str(c,"item");
+            Formats format=Formats.valueOf(Library.str(c,"format"));
+            Extractor.Result result;
+            if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
+            else{
+                File file;
+                if(Library.str(c,"tree")==null)file=lib.file(item);
+                else{
+                    temporary=File.createTempFile("index-",".tmp",lib.context.getCacheDir());file=temporary;
+                    try(InputStream in=resolver.openInputStream(Uri.parse(item));OutputStream out=new FileOutputStream(file)){
+                        copy(in,out,Extractor.MAX_FILE,null);
+                    }
+                }
+                result=Extractor.read(lib.context,format,file);
+            }
+            lib.indexed(id,name,result,Classifier.classify(name,result.text));
+        }catch(Exception e){
+            try(Cursor c=lib.document(id)){if(c.moveToFirst())lib.indexed(id,Library.str(c,"name"),new Extractor.Result("","Filename only · could not read file"),new String[]{"",""});}
+        }finally{if(temporary!=null)temporary.delete();}
+    }
+    void resume(){
+        List<Long> ids=new ArrayList<>();
+        try(Cursor c=lib.query("SELECT id FROM docs WHERE coverage='Queued' AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
+        for(long id:ids)index(id);
+        if(!ids.isEmpty())notifyUi("");
+    }
+    void connect(Uri tree){
+        if(InboxProvider.AUTH.equals(tree.getAuthority()))throw new IllegalArgumentException("The Pocket inbox is already in your library");
+        String root=DocumentsContract.getTreeDocumentId(tree);
+        String name=root;
+        Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,root);
+        try(Cursor c=resolver.query(uri,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
+        lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Connected')",new Object[]{tree.toString(),name});
+        scan(tree);
+    }
+    void refresh(){
+        List<Uri> trees=new ArrayList<>();
+        try(Cursor c=lib.query("SELECT uri FROM sources")){while(c.moveToNext())trees.add(Uri.parse(c.getString(0)));}
+        for(Uri tree:trees)scan(tree);
+    }
+    void scan(Uri tree){
+        String source=tree.toString();
+        Set<Long> found=new HashSet<>();
+        ArrayDeque<String> queue=new ArrayDeque<>();Set<String> visited=new HashSet<>();
+        queue.add(DocumentsContract.getTreeDocumentId(tree));
+        String status;
+        try{
+            lib.db().execSQL("UPDATE sources SET status='Scanning…' WHERE uri=?",new Object[]{source});notifyUi("");
+            String[] fields={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
+            while(!queue.isEmpty()){
+                String dir=queue.remove();if(!visited.add(dir))continue;
+                Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
+                try(Cursor c=resolver.query(children,fields,null,null,null)){
+                    if(c==null)throw new IOException();
+                    while(c.moveToNext()){
+                        String child=c.getString(0), name=c.getString(1),mime=c.getString(2);
+                        if(Document.MIME_TYPE_DIR.equals(mime)){queue.add(child);continue;}
+                        if(name==null)continue;
+                        Formats format=Formats.detect(name,mime);if(format==null)continue;
+                        Uri item=DocumentsContract.buildDocumentUriUsingTree(tree,child);
+                        long size=c.isNull(3)?-1:c.getLong(3),modified=c.getLong(4);
+                        long id=lib.idFor("item",item.toString());boolean changed=true;
+                        if(id<0)id=lib.insert(item.toString(),source,name,format,size,modified,null);
+                        else{
+                            try(Cursor old=lib.document(id)){
+                                old.moveToFirst();changed=modified==0||modified!=Library.num(old,"modified")||size!=Library.num(old,"size")
+                                    ||!name.equals(Library.str(old,"name"))||Library.num(old,"available")==0||"Queued".equals(Library.str(old,"coverage"));
+                            }
+                            lib.db().execSQL("UPDATE docs SET available=1,name=?,format=?,size=?,modified=? WHERE id=?",new Object[]{name,format.name(),size,modified,id});
+                        }
+                        found.add(id);
+                        if(changed){lib.db().execSQL("UPDATE docs SET coverage='Queued' WHERE id=?",new Object[]{id});index(id);}
+                        if(found.size()%20==0)notifyUi("");
+                    }
+                    if(c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))throw new IOException();
+                }
+            }
+            try(Cursor c=lib.query("SELECT id FROM docs WHERE tree=?",source)){
+                while(c.moveToNext())if(!found.contains(c.getLong(0)))lib.db().execSQL("UPDATE docs SET available=0 WHERE id=?",new Object[]{c.getLong(0)});
+            }
+            status="Scanned "+found.size()+" files · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new Date());
+        }catch(SecurityException e){
+            status="Access lost · connect this folder again";
+            lib.db().execSQL("UPDATE docs SET available=0 WHERE tree=?",new Object[]{source});
+        }catch(Exception e){status="Incomplete scan · tap Refresh to retry";}
+        lib.db().execSQL("UPDATE sources SET status=? WHERE uri=?",new Object[]{status,source});notifyUi("");
+    }
+}

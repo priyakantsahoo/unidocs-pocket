@@ -1,0 +1,166 @@
+"use strict";
+
+const paths = {
+  library: '<path d="M4 5v14m5-14v14m5-14v14m3-13 3 13"/>',
+  folders: '<path d="M3 6a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  sources: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10 5h4m-3 13h2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', back:'<path d="m11 5-7 7 7 7M4 12h16"/>',
+  arrow:'<path d="m10 6 6 6-6 6"/>', next:'<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+  close:'<path d="m6 6 12 12M6 18 18 6"/>',
+  pdf:'<path d="M5 2h9l5 5v15H5zM14 2v6h5M8 17c5-7 2-10 2-7s2 7 6 6-5-3-8 2"/>',
+  word:'<path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8m-8 3h8m-8 3h5"/>',
+  sheet:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-18 5h18M9 9v11"/>',
+  slides:'<path d="M3 4h18M5 4v12h14V4M12 16v4m-5 1 5-2 5 2M8 12l3-3 2 1 3-3"/>',
+  text:'<path d="M4 5h16M4 10h15M4 15h11M4 20h8"/>', code:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/>',
+  share:'<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4M9 14l6 4"/>',
+  save:'<path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/>'
+};
+const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24">'+paths[name]+'</svg>';
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const formats = {
+  PDF:['PDF','#f1ddd1','#913a23','pdf'], Word:['Word','#dce5ed','#315a7d','word'],
+  Excel:['Excel','#e1e8d7','#426335','sheet'], PowerPoint:['PPT','#f0e5cd','#815b22','slides'],
+  Text:['Text','#e9e5dc','#5c5749','text'], Markdown:['Markdown','#e7e0ef','#644d77','text'], HTML:['HTML','#d9e7e5','#366662','code']
+};
+let model=JSON.parse(Pocket.state());
+const screen=document.querySelector('#screen'), nav=document.querySelector('nav'), sheet=document.querySelector('#sheet'), sheetBody=document.querySelector('#sheet-body');
+let route={page:model.started?'Library':'Welcome'}, trail=[], timer;
+const docs=()=>model.docs;
+const doc=id=>model.docs.find(d=>d.id===Number(id));
+const countLabel=(n,singular)=>n+' '+singular+(n===1?'':'s');
+const tone=t=>'style="--tone:'+formats[t][1]+';--fg:'+formats[t][2]+'"';
+const act=(action,value='')=>'data-action="'+action+'" data-value="'+esc(value)+'"';
+const iconButton=(action,name,label,value='',cls='round')=>'<button class="'+cls+'" '+act(action,value)+' aria-label="'+esc(label)+'">'+icon(name)+'</button>';
+const button=(action,label,value='',cls='btn')=>'<button class="'+cls+'" '+act(action,value)+'>'+esc(label)+'</button>';
+const option=(action,name,label,desc,value='')=>'<button class="option" '+act(action,value)+'>'+icon(name)+'<span><strong>'+esc(label)+'</strong><span class="sub">'+esc(desc)+'</span></span></button>';
+const title=(label,sub='',extra='')=>'<div class="heading"><div><h1>'+esc(label)+'</h1>'+(sub?'<p class="subtitle">'+esc(sub)+'</p>':'')+'</div>'+extra+'</div>';
+const subhead=(label,action='',value='',link='')=>'<div class="section-head"><h2>'+esc(label)+'</h2>'+(action?button(action,link,value,'link'):'')+'</div>';
+const back=()=>iconButton('back','back','Go back','','back');
+const badge=d=>'<span class="file-icon" '+tone(d.type)+'>'+formatIcon(d.type)+'</span>';
+function fileDate(d){
+  const day=new Date(d.added||Date.now()-(d.id-1)*86400000);
+  return day.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
+}
+function rows(items,query=''){
+  if(!items.length)return '<p class="empty">'+(query?'No matching documents. Try another word or file type.':'No documents here yet.')+'</p>';
+  return items.map(d=>{
+    const inText=query && d.snippet;
+    return '<div class="row"><button class="row-main" '+act('detail',d.id)+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(fileDate(d))+' · '+esc(d.size)+(d.label?' · '+esc(d.label):'')+(d.available?'':' · Unavailable')+'</span>'+(inText?'<span class="matched">'+esc(d.snippet)+'</span>':'')+'</span></button>'+iconButton('menu','more','Actions for '+d.name,d.id,'more')+'</div>';
+  }).join('');
+}
+function tiles(){
+  return '<div class="types" aria-label="Browse by file type">'+['All',...Object.keys(formats)].map(t=>
+    '<button class="type" '+(t==='All'?act('all'):act('type',t))+'><span>'+formatIcon(t)+'</span><strong>'+esc(t==='All'?'All':formats[t][0])+'</strong></button>'
+  ).join('')+'</div>';
+}
+function welcome(){
+  return '<div class="welcome"><div class="welcome-copy"><div class="app-wordmark"><b class="pocket-mark" aria-hidden="true"></b>Unidocs Pocket</div><h1>Your documents,<br>in one place.</h1><p>Find, file and share your documents<br>right from your phone.</p></div><div class="welcome-art" role="img" aria-label="A reader holding a tablet surrounded by colorful document tiles"></div>'+button('start','Get started  →','','btn full')+'</div>';
+}
+function home(){
+  return '<button class="searchbox" '+act('goSearch')+'>'+icon('search')+'Search your documents…</button>'+tiles()+
+    '<button class="recent" '+act('recent')+'><span class="recent-icon">'+icon('word')+'</span><span><strong>Recently Added</strong><small>View your latest documents</small></span>'+icon('arrow')+'</button>'+
+    subhead('All Documents','all','','See all')+(docs().length?rows(docs().slice(0,6)):'<div class="empty"><h2>Add your first documents</h2><p>Connect a folder to find documents on this phone, or keep a copy of selected files in Pocket.</p>'+button('add','Add documents')+'</div>');
+}
+function folders(){
+  return '<p class="eyebrow">Your collections</p>'+title('Folders','Group documents across device locations.',iconButton('newFolder','plus','Create a folder','','add'))+
+    '<button class="unfiled-row" '+act('unfiled')+'>'+icon('folders')+'<span>Unfiled documents</span><strong>'+docs().filter(d=>!d.folders.length).length+'</strong>'+icon('arrow')+'</button><div class="stack">'+model.folders.map(f=>'<button class="folder-line" '+act('folder',f)+'><span class="folder-icon">'+icon('folders')+'</span><span class="file-info"><strong>'+esc(f)+'</strong><span class="sub">'+countLabel(docs().filter(d=>d.folders.includes(f)).length,'document')+'</span></span>'+icon('arrow')+'</button>').join('')+'</div>'+subhead('Automatic labels')+'<div class="chips">'+['Invoice','Receipt','Ticket','Booking'].map(label=>button('category',label+' · '+docs().filter(d=>d.label===label).length,label,'chip')).join('')+'</div>';
+}
+function searchResults(){
+  const q=(route.query||'').trim().toLowerCase(), type=route.type||'All';
+  const indexed=q?new Map(JSON.parse(Pocket.search(q)).map(hit=>[hit.id,hit.snippet])):new Map();
+  const matches=docs().filter(d=>(type==='All'||d.type===type)&&(!q||indexed.has(d.id)||[d.name,d.label,...d.folders].some(value=>value.toLowerCase().includes(q))))
+    .map(d=>({...d,snippet:indexed.get(d.id)}));
+  document.querySelector('#results').innerHTML=subhead(q||type!=='All'?countLabel(matches.length,'result'):'All documents')+rows(matches,q);
+}
+function render(){
+  const p=route.page;
+  document.querySelector('#phone').classList.toggle('first-run',p==='Welcome');
+  const hour=new Date().getHours();
+  const greeting=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
+  document.querySelector('.identity').innerHTML=p==='Library'?'<span class="greeting">'+greeting+'</span><strong>Reader <span aria-hidden="true">👋</span></strong>':'<span class="app-wordmark"><b class="pocket-mark" aria-hidden="true"></b>Unidocs Pocket</span>';
+  document.querySelector('#header-add').hidden=p!=='Library';
+  const top=trail[0]?.page||p;
+  nav.innerHTML=['Library','Folders','Search'].map(n=>'<button '+act('tab',n)+(top===n?' aria-current="page"':'')+'><span>'+icon(n.toLowerCase())+'</span>'+n+'</button>').join('');
+  if(p==='Welcome')screen.innerHTML=welcome();
+  else if(p==='Library')screen.innerHTML=home();
+  else if(p==='Folders')screen.innerHTML=folders();
+  else if(p==='Search'){
+    screen.innerHTML='<p class="eyebrow">Local index</p>'+title('Search','Find words in filenames, labels and document text.')+'<label class="searchbox">'+icon('search')+'<input type="search" id="query" aria-label="Search documents" placeholder="Search words inside documents" value="'+esc(route.query||'')+'"></label><div class="chips">'+['All',...Object.keys(formats)].map(t=>button('filter',t,t,'chip '+((route.type||'All')===t?'on':''))).join('')+'</div><div id="results"></div>';
+    document.querySelector('#query').oninput=e=>{route.query=e.target.value;searchResults();};searchResults();
+  } else if(p==='Detail'){
+    const d=doc(route.id);
+    if(!d){tab('Library');return;}
+    const body=Pocket.excerpt(d.id);
+    screen.innerHTML=back()+'<div class="detail-icon">'+badge(d)+'</div><p class="eyebrow">Document details</p><h1 class="detail-title">'+esc(d.name)+'</h1><div class="action-row">'+button('open','Open file',d.id)+button('file','Organize',d.id,'btn alt')+button('share','Share',d.id,'btn alt')+'</div><dl class="facts">'+[['Location',d.source],['Size',d.size],['Folders',d.folders.join(', ')||'Unfiled'],['Purpose',d.label||'Unclassified'],['Search coverage',d.coverage],['Access',d.available?'Available':'Reconnect source']].map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+(d.reason?'<p class="fine">'+esc(d.reason)+'</p>':'')+button('label','Change label',d.id,'link')+(body?subhead('Indexed text')+'<p class="excerpt">'+esc(body)+'</p>':'')+button('export','Save a copy to…',d.id,'link');
+  } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
+  else {
+    let list=docs(), label=p;
+    if(p==='Recently Added')list=list.slice(0,5);
+    if(p==='Folder'){label=route.value;list=list.filter(d=>d.folders.includes(label));}
+    if(p==='Label'){label=route.value;list=list.filter(d=>d.label===label);}
+    if(p==='Type'){label=route.value;list=list.filter(d=>d.type===label);}
+    if(p==='Unfiled')list=list.filter(d=>!d.folders.length);
+    screen.innerHTML=back()+title(label,countLabel(list.length,'document'),p==='Folder'?iconButton('manage','more','Manage folder',label):'')+
+      (p==='Unfiled'?'<p class="fine">Use a document’s action menu to file it in a folder.</p>':'')+rows(list);
+  }
+}
+function go(page,props={}){trail.push(route);route={page,...props};render();screen.scrollTop=0;screen.focus();}
+function tab(page){trail=[];route={page};render();screen.scrollTop=0;screen.focus();}
+function toast(msg){const n=document.querySelector('#notice');n.textContent=msg;n.className='show';clearTimeout(timer);timer=setTimeout(()=>n.className='',3000);}
+function modal(title,html){sheetBody.innerHTML='<div class="sheet-head"><h2 id="sheet-title">'+esc(title)+'</h2>'+iconButton('close','close','Close')+'</div>'+html;if(!sheet.open)sheet.showModal();sheet.scrollTop=0;}
+function close(){if(sheet.open)sheet.close();}
+function organize(id){const d=doc(id);modal('Organize document','<p class="fine">'+esc(d.name)+' can belong to several folders.</p><div class="stack">'+model.folders.map(f=>'<label class="check"><input name="membership" type="checkbox" value="'+esc(f)+'" '+(d.folders.includes(f)?'checked':'')+'>'+esc(f)+'</label>').join('')+'</div>'+button('newDuring','Create a folder',id,'link')+button('saveMembership','Save folders',id,'btn full'));}
+function nameForm(current='',id=''){modal(current?'Rename folder':'Create a folder','<form id="folder-form"><label>Folder name<input class="field" id="folder-name" maxlength="60" required value="'+esc(current)+'" autofocus></label><p class="fine" id="error" role="alert"></p><button class="btn full">Save folder</button></form>');document.querySelector('#folder-form').onsubmit=e=>{
+  e.preventDefault();const input=document.querySelector('#folder-name'),f=input.value.trim();
+  if(!f||model.folders.some(v=>v!==current&&v.toLowerCase()===f.toLowerCase())){document.querySelector('#error').textContent='Enter a unique folder name.';return;}
+  const error=Pocket.folder(current?'rename':'create',current,f);
+  if(error){document.querySelector('#error').textContent=error;return;}
+  if(current)route.value=f;
+  reloadModel();render();if(id){organize(id);for(const box of sheet.querySelectorAll('[name=membership]'))box.checked=pendingFolders.includes(box.value)||box.value===f;}else close();toast('Folder saved');
+};}
+let pendingFolders=[];
+function sources(){
+  modal('Device sources','<p class="fine">Connected folders are indexed in place. Imported copies are stored in your Pocket inbox.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
+}
+function reloadModel(){model=JSON.parse(Pocket.state());}
+window.refreshPocket=()=>{
+  reloadModel();
+  if(route.page==='Welcome'&&model.started){tab('Library');return;}
+  if(route.page==='Search'){searchResults();return;}
+  render();
+  if(sheet.open && document.querySelector('#sheet-title').textContent==='Device sources')sources();
+};
+window.pocketBack=()=>{
+  if(sheet.open){close();return true;}
+  if(trail.length){actions.back();return true;}
+  if(!['Welcome','Library'].includes(route.page)){tab('Library');return true;}
+  return false;
+};
+const actions={
+  start:()=>{Pocket.start();model.started=true;tab('Library');},welcome:()=>{close();tab('Welcome');},recent:()=>go('Recently Added'),
+  close,tab,back:()=>{route=trail.pop()||{page:'Library'};render();screen.scrollTop=0;screen.focus();},goSearch:()=>{tab('Search');document.querySelector('#query').focus();},
+  types:()=>go('Types'),type:t=>go('Type',{value:t}),all:()=>go('All documents'),unfiled:()=>go('Unfiled'),folder:f=>go('Folder',{value:f}),
+  detail:id=>{close();go('Detail',{id});}, filter:t=>{route.type=t;render();},file:organize,newFolder:()=>nameForm(),
+  newDuring:id=>{pendingFolders=[...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value);nameForm('',id);},
+  saveMembership:id=>{Pocket.file(Number(id),JSON.stringify([...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value)));reloadModel();close();render();toast('Folders updated');},
+  manage:f=>modal(f,'<div class="stack">'+button('rename','Rename folder',f,'btn alt')+button('removeAsk','Remove folder',f,'btn alt')+'</div>'),
+  rename:f=>nameForm(f),removeAsk:f=>modal('Remove '+f+'?','<p class="fine">Documents stay in your library. Those without another folder will appear in Unfiled.</p>'+button('removeFolder','Remove folder',f,'btn full')),
+  removeFolder:f=>{Pocket.folder('remove',f,'');reloadModel();close();tab('Folders');toast('Folder removed');},
+  category:value=>go('Label',{value}),
+  label:id=>modal('Document purpose','<p class="fine">Your choice is kept when the file is indexed again.</p><div class="stack">'+['Invoice','Receipt','Ticket','Booking','Unclassified'].map(label=>button('setLabel',label,Number(id)+'|'+label,'btn alt')).join('')+'</div>'),
+  setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);reloadModel();close();render();},
+  menu:id=>modal(doc(id).name,'<div class="stack">'+option('detail','library','Document details','Location, folders and indexed text',id)+option('file','folders','Organize','Choose one or more folders',id)+option('share','share','Share a copy','Send to another app',id)+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
+  open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
+  export:id=>{close();Pocket.document('export',Number(id));},
+  add:()=>modal('Add documents','<div class="stack">'+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+'</div>'),
+  sources,tree:()=>{close();Pocket.picker(true);},pick:()=>{close();Pocket.picker(false);},refresh:()=>{close();Pocket.refreshSources();toast('Scanning connected folders…');}
+};
+document.querySelector('#header-add').innerHTML=icon('plus');
+document.querySelector('#header-add').onclick=actions.add;
+document.querySelector('#sources').innerHTML=icon('sources');
+document.querySelector('#sources').onclick=sources;
+document.addEventListener('click',e=>{const target=e.target.closest('[data-action]');if(target)actions[target.dataset.action]?.(target.dataset.value);});
+sheet.addEventListener('click',e=>{if(e.target===sheet){const b=sheet.getBoundingClientRect();if(e.clientY<b.top||e.clientX<b.left||e.clientX>b.right||e.clientY>b.bottom)close();}});
+render();
