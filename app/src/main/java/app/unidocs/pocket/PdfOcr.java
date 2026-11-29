@@ -8,11 +8,11 @@ import java.io.*;
 import java.security.MessageDigest;
 import java.util.concurrent.CancellationException;
 
-/** User-requested OCR for image-only PDFs. Only the indexing worker processes queue entries. */
-final class ReceivedOcr {
+/** Checkpointed OCR for camera scans and received PDFs. Only the indexing worker processes queue entries. */
+final class PdfOcr {
     static final String CACHE_FILE="received-ocr.tmp";
     private final Library lib;
-    ReceivedOcr(Library lib){this.lib=lib;}
+    PdfOcr(Library lib){this.lib=lib;}
 
     boolean request(long id){
         SQLiteDatabase db=lib.db();
@@ -35,14 +35,18 @@ final class ReceivedOcr {
         }
     }
 
-    static boolean reuse(Library lib,long id,File file,String name,String expected)throws Exception{
+    private static String fileDigest(File file)throws Exception{
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
         try(InputStream in=new FileInputStream(file)){
             byte[] buffer=new byte[32768];
             int n;
             while((n=in.read(buffer))!=-1){Indexer.checkpoint();digest.update(buffer,0,n);}
         }
-        if(!expected.equals(Base64.encodeToString(digest.digest(),Base64.NO_WRAP)))return false;
+        return Base64.encodeToString(digest.digest(),Base64.NO_WRAP);
+    }
+
+    static boolean reuse(Library lib,long id,File file,String name,String expected)throws Exception{
+        if(!expected.equals(fileDigest(file)))return false;
         lib.db().execSQL("UPDATE docs SET coverage=ocr_coverage WHERE id=? AND coverage<>ocr_coverage",new Object[]{id});
         try(Cursor c=lib.query("SELECT name FROM idx WHERE docid=?",Long.toString(id))){
             if(c.moveToFirst()&&!name.equals(c.getString(0))){
@@ -57,37 +61,49 @@ final class ReceivedOcr {
         // One bounded snapshot also makes non-seekable Android document providers usable with PdfRenderer.
         File snapshot=new File(lib.context.getCacheDir(),CACHE_FILE);
         String key=Long.toString(id);
-        try(Cursor c=lib.document(id)){
+        try(Cursor c=lib.query("SELECT d.* FROM docs d JOIN pdf_ocr q ON q.id=d.id WHERE d.id=?",key)){
             if(!c.moveToFirst())return;
             String tree=Library.str(c,"tree"),item=Library.str(c,"item"),name=Library.str(c,"name");
-            MessageDigest digest=MessageDigest.getInstance("SHA-256");
-            try(InputStream in=tree==null?new FileInputStream(lib.file(item)):
-                    DeviceScan.SOURCE.equals(tree)?new FileInputStream(DeviceScan.readable(lib,item)):
-                    lib.context.getContentResolver().openInputStream(Uri.parse(item));
-                OutputStream out=new FileOutputStream(snapshot)){
-                Indexer.copy(in,out,Extractor.MAX_FILE,digest);
-            }
-            String hash=Base64.encodeToString(digest.digest(),Base64.NO_WRAP);
-            // Recheck extraction permission and the text layer against the exact bytes being rendered.
-            Extractor.Result metadata=Extractor.read(lib.context,Formats.PDF,snapshot,false);
-            Extractor.Result result=metadata;
-            boolean eligible=Extractor.IMAGE_ONLY.equals(metadata.coverage);
-            if(eligible){
-                prepare(id,hash);
-                result=ScanOcr.withPages(lib.context,snapshot,(count,reader)->recognize(id,count,reader));
-                result.saved=metadata.saved;result.created=metadata.created;
+            boolean camera=Library.num(c,"scan")==1;
+            Extractor.Result result;
+            String hash;
+            if(camera){
+                File pdf=lib.file(item);
+                hash=fileDigest(pdf);
+                result=recognizeFile(id,hash,pdf,Integer.MAX_VALUE);
+                long captured=Library.num(c,"created");
+                result.created=captured>0?captured:Library.num(c,"modified");
+            }else{
+                MessageDigest digest=MessageDigest.getInstance("SHA-256");
+                try(InputStream in=tree==null?new FileInputStream(lib.file(item)):
+                        DeviceScan.SOURCE.equals(tree)?new FileInputStream(DeviceScan.readable(lib,item)):
+                        lib.context.getContentResolver().openInputStream(Uri.parse(item));
+                    OutputStream out=new FileOutputStream(snapshot)){
+                    Indexer.copy(in,out,Extractor.MAX_FILE,digest);
+                }
+                hash=Base64.encodeToString(digest.digest(),Base64.NO_WRAP);
+                Extractor.Result metadata=Extractor.read(lib.context,Formats.PDF,snapshot,false);
+                if(Extractor.IMAGE_ONLY.equals(metadata.coverage)){
+                    result=recognizeFile(id,hash,snapshot,300);
+                    result.saved=metadata.saved;result.created=metadata.created;
+                }else{
+                    hash=null;
+                    result=metadata;
+                }
             }
             Indexer.checkpoint();
             SQLiteDatabase db=lib.db();
             db.beginTransaction();
             try{
                 lib.indexed(id,name,result,Classifier.classify(name,result.text));
-                db.execSQL("UPDATE docs SET ocr_hash=?,ocr_coverage=? WHERE id=?",new Object[]{eligible?hash:null,eligible?result.coverage:null,id});
+                db.execSQL("UPDATE docs SET ocr_hash=?,ocr_coverage=? WHERE id=?",new Object[]{hash,hash==null?null:result.coverage,id});
                 db.delete("pdf_ocr","id=?",new String[]{key});
                 db.setTransactionSuccessful();
             }finally{db.endTransaction();}
-        }catch(CancellationException e){throw e;}
-        catch(Exception e){
+        }catch(CancellationException|android.database.sqlite.SQLiteFullException|android.database.sqlite.SQLiteDiskIOException e){
+            // Leave the queue and its last committed page available for a later run.
+            throw e;
+        }catch(Exception e){
             Indexer.checkpoint();
             SQLiteDatabase db=lib.db();
             db.beginTransaction();
@@ -97,6 +113,11 @@ final class ReceivedOcr {
                 db.setTransactionSuccessful();
             }finally{db.endTransaction();}
         }finally{snapshot.delete();Indexer.notifyUi("");}
+    }
+
+    private Extractor.Result recognizeFile(long id,String hash,File file,int pageLimit)throws Exception{
+        prepare(id,hash);
+        return ScanOcr.withPages(lib.context,file,(count,reader)->recognize(id,count,pageLimit,reader));
     }
 
     private void prepare(long id,String hash){
@@ -109,13 +130,13 @@ final class ReceivedOcr {
         }finally{db.endTransaction();}
     }
 
-    private Extractor.Result recognize(long id,int count,ScanOcr.PageText reader){
+    private Extractor.Result recognize(long id,int count,int pageLimit,ScanOcr.PageText reader){
         StringBuilder text=new StringBuilder();
         int done=0,failed=0;
         try(Cursor c=lib.query("SELECT body,failed FROM pdf_ocr_pages WHERE id=? ORDER BY page",Long.toString(id))){
             while(c.moveToNext()){text.append(c.getString(0));failed+=c.getInt(1);done++;}
         }
-        int pages=Math.min(count,300);
+        int pages=Math.min(count,pageLimit);
         for(int page=done;page<pages&&text.length()<Extractor.MAX_TEXT;page++){
             Indexer.checkpoint();
             String part="";
@@ -126,16 +147,17 @@ final class ReceivedOcr {
             catch(Exception e){error=1;}
             Indexer.checkpoint();
             if(!part.isEmpty()&&text.length()>0)part="\n"+part;
-            part=part.substring(0,Math.min(part.length(),Extractor.MAX_TEXT-text.length()));
+            part=part.substring(0,Math.min(part.length(),Extractor.MAX_TEXT+1-text.length()));
             lib.db().execSQL("INSERT INTO pdf_ocr_pages(id,page,body,failed) VALUES(?,?,?,?)",new Object[]{id,page,part,error});
-            text.append(part);failed+=error;
+            text.append(part);failed+=error;done++;
             if((page+1)%5==0)Indexer.notifyUi("");
         }
         String coverage;
         if(failed>0)coverage=text.length()==0?ScanOcr.FAILED:"Partial scan text · retry OCR";
-        else if(text.length()==Extractor.MAX_TEXT)coverage="Partial scan text · index limit";
+        else if(text.length()>Extractor.MAX_TEXT||(text.length()==Extractor.MAX_TEXT&&done<pages))coverage="Partial scan text · index limit";
         else if(count>pages)coverage="Partial scan text · first 300 pages";
         else coverage=text.length()==0?"Filename only · no text recognized":"Filename and scan text";
+        if(text.length()>Extractor.MAX_TEXT)text.setLength(Extractor.MAX_TEXT);
         return new Extractor.Result(text.toString(),coverage);
     }
 }

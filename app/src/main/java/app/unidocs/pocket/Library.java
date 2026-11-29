@@ -32,9 +32,9 @@ final class Library extends SQLiteOpenHelper {
         createTextArchive(db);
         createInboxReview(db);
         createFingerprints(db);
-        createReceivedOcr(db);
+        createPdfOcr(db);
     }
-    private void createReceivedOcr(SQLiteDatabase db){
+    private void createPdfOcr(SQLiteDatabase db){
         db.execSQL("ALTER TABLE docs ADD COLUMN ocr_hash TEXT");
         db.execSQL("ALTER TABLE docs ADD COLUMN ocr_coverage TEXT");
         db.execSQL("CREATE TABLE pdf_ocr(id INTEGER PRIMARY KEY REFERENCES docs ON DELETE CASCADE,digest TEXT)");
@@ -113,7 +113,7 @@ final class Library extends SQLiteOpenHelper {
         }
         if(from<8 && to>=8)createFingerprints(db);
         if(from<9 && to>=9)db.execSQL("ALTER TABLE docs ADD COLUMN scan INTEGER NOT NULL DEFAULT 0");
-        if(from<10 && to>=10)createReceivedOcr(db);
+        if(from<10 && to>=10)createPdfOcr(db);
     }
     boolean setFavorite(long id,boolean favorite){
         ContentValues values=new ContentValues();
@@ -151,6 +151,9 @@ final class Library extends SQLiteOpenHelper {
             db.execSQL("INSERT INTO idx(docid,name,body,label) VALUES(?,?,'','')",new Object[]{id,name});
             db.setTransactionSuccessful();return id;
         }finally{db.endTransaction();}
+    }
+    void queueCameraOcr(long id){
+        db().execSQL("INSERT OR IGNORE INTO pdf_ocr(id) SELECT id FROM docs WHERE id=? AND scan=1 AND coverage='Queued'",new Object[]{id});
     }
     boolean retryScan(long id){
         ContentValues values=new ContentValues();

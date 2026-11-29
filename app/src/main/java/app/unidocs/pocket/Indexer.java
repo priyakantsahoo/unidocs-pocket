@@ -67,6 +67,7 @@ final class Indexer {
     }
 
     void finishScanInBackground(long id){
+        AutoIndexJob.onOcrRequested(lib);
         worker.execute(()->{
             try{
                 // A source check may already have picked up the durable queue entry.
@@ -74,8 +75,7 @@ final class Indexer {
                 try(Cursor c=lib.query("SELECT 1 FROM docs WHERE id=? AND coverage='Queued'",Long.toString(id))){
                     queued=c.moveToFirst();
                 }
-                if(!queued)return;
-                index(id);
+                if(queued)index(id);
                 notifyUi("");
                 new DuplicateReview(lib).updateFingerprints();
             }catch(RuntimeException e){
@@ -119,6 +119,7 @@ final class Indexer {
                 else if(modified>0)lib.db().execSQL("UPDATE docs SET modified=? WHERE id=? AND modified=0",new Object[]{modified,id});
                 if(scan){
                     lib.db().execSQL("UPDATE docs SET scan=1,created=CASE WHEN created>0 THEN created ELSE ? END,coverage='Queued' WHERE id=? AND scan=0",new Object[]{modified,id});
+                    lib.queueCameraOcr(id);
                     if(!folder.isEmpty())lib.fileScan(id,folder,createFolder);
                 }
                 stored=new StoredImport(id,existing);
@@ -137,9 +138,10 @@ final class Indexer {
             Formats format=Formats.valueOf(Library.str(c,"format"));
             Extractor.Result result;
             if(Library.num(c,"scan")==1&&!datesOnly){
-                result=ScanOcr.read(lib.context,lib.file(item));
-                long captured=Library.num(c,"created");
-                result.created=captured>0?captured:Library.num(c,"modified");
+                // Also handles scans left queued by versions that predate page checkpoints.
+                lib.queueCameraOcr(id);
+                new PdfOcr(lib).run(id);
+                return;
             }else if(Library.num(c,"size")>Extractor.MAX_FILE)result=new Extractor.Result("","Filename only · over 64 MB");
             else{
                 File file;
@@ -151,13 +153,13 @@ final class Indexer {
                         copy(in,out,Extractor.MAX_FILE,null);
                     }
                 }
-                if(!datesOnly&&Library.str(c,"ocr_hash")!=null&&ReceivedOcr.reuse(lib,id,file,name,Library.str(c,"ocr_hash")))return;
+                if(!datesOnly&&Library.str(c,"ocr_hash")!=null&&PdfOcr.reuse(lib,id,file,name,Library.str(c,"ocr_hash")))return;
                 result=Extractor.read(lib.context,format,file,datesOnly);
             }
             if(datesOnly){lib.saveDates(id,result);return;}
             lib.db().execSQL("UPDATE docs SET ocr_hash=NULL,ocr_coverage=NULL WHERE id=? AND ocr_hash IS NOT NULL",new Object[]{id});
             lib.indexed(id,name,result,Classifier.classify(name,result.text));
-        }catch(java.util.concurrent.CancellationException interrupted){throw interrupted;}
+        }catch(java.util.concurrent.CancellationException|android.database.sqlite.SQLiteFullException|android.database.sqlite.SQLiteDiskIOException interrupted){throw interrupted;}
         catch(Exception e){
             if(datesOnly)return;
             lib.db().execSQL("UPDATE docs SET ocr_hash=NULL,ocr_coverage=NULL WHERE id=? AND ocr_hash IS NOT NULL",new Object[]{id});
@@ -168,7 +170,7 @@ final class Indexer {
         if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
     }
     void resume(){
-        new File(lib.context.getCacheDir(),ReceivedOcr.CACHE_FILE).delete();
+        new File(lib.context.getCacheDir(),PdfOcr.CACHE_FILE).delete();
         new FileDeletion(lib).recover();
         lib.updateClassification();
         List<Long> ids=new ArrayList<>();

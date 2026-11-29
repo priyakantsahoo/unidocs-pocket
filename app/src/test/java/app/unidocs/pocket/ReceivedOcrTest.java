@@ -38,7 +38,7 @@ public class ReceivedOcrTest {
     private final Context context=RuntimeEnvironment.getApplication();
     private final Indexer indexer=new Indexer(context);
     private final Library lib=indexer.lib;
-    private final ReceivedOcr queue=new ReceivedOcr(lib);
+    private final PdfOcr queue=new PdfOcr(lib);
     @Before public void clear(){
         lib.db().execSQL("DELETE FROM docs");lib.db().execSQL("DELETE FROM excluded");
         LocalPages.visits.clear();LocalPages.stop=-1;
@@ -63,14 +63,14 @@ public class ReceivedOcrTest {
         assertTrue(doc.getBoolean("canRecognize"));assertEquals(0,lib.search("lantern").length());
         assertTrue(queue.request(id));assertTrue(queue.request(id));assertEquals(id,queue.next());
         AutoIndexJob.scheduleOcr(lib);
-        JobInfo job=context.getSystemService(JobScheduler.class).getPendingJob(AutoIndexJob.RECEIVED_OCR);
+        JobInfo job=lib.context.getSystemService(JobScheduler.class).getPendingJob(AutoIndexJob.PDF_OCR);
         assertTrue(job.isPersisted());assertTrue(job.isRequireBatteryNotLow());assertTrue(job.isRequireStorageNotLow());
         LocalPages.stop=1;assertThrows(CancellationException.class,()->queue.run(id));
         assertEquals(1,lib.snapshot().getJSONArray("docs").getJSONObject(0).getInt("ocrPages"));
         lib.close();LocalPages.stop=-1;
         AutoIndexJob service=Robolectric.buildService(AutoIndexJob.class).create().get();
         JobParameters params=org.robolectric.shadow.api.Shadow.newInstanceOf(JobParameters.class);
-        org.robolectric.util.ReflectionHelpers.setField(params,"jobId",AutoIndexJob.RECEIVED_OCR);
+        org.robolectric.util.ReflectionHelpers.setField(params,"jobId",AutoIndexJob.PDF_OCR);
         assertTrue(service.onStartJob(params));
         Indexer.worker.submit(()->{}).get(15,TimeUnit.SECONDS);
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -82,7 +82,7 @@ public class ReceivedOcrTest {
             assertTrue(c.moveToFirst());assertEquals(123,Library.num(c,"modified"));
             assertArrayEquals(pdf,java.nio.file.Files.readAllBytes(lib.file(Library.str(c,"item")).toPath()));
         }
-        assertFalse(new File(context.getCacheDir(),ReceivedOcr.CACHE_FILE).exists());
+        assertFalse(new File(context.getCacheDir(),PdfOcr.CACHE_FILE).exists());
     }
 
     @Test public void connectedDocumentResetsCheckpointsOnReplacementAndKeepsIndexOnUnchangedRescan()throws Exception{

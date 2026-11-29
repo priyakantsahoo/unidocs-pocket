@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Android owns the wakeups. Source checks and OCR use the serialized indexing worker. */
 public final class AutoIndexJob extends JobService {
-    static final int PERIODIC = 101, STORAGE_CHANGE = 102, RECEIVED_OCR = 103;
+    static final int PERIODIC = 101, STORAGE_CHANGE = 102, PDF_OCR = 103;
     // Only the service and main-thread request handoff update this flag.
     private static boolean recognizing;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -44,7 +44,7 @@ public final class AutoIndexJob extends JobService {
 
     static void scheduleOcr(Library lib){
         JobScheduler jobs=lib.context.getSystemService(JobScheduler.class);
-        if(new ReceivedOcr(lib).next()!=-1 && jobs.getPendingJob(RECEIVED_OCR)==null){
+        if(new PdfOcr(lib).next()!=-1 && jobs.getPendingJob(PDF_OCR)==null){
             submitOcrJob(lib);
         }
     }
@@ -52,12 +52,12 @@ public final class AutoIndexJob extends JobService {
     static void onOcrRequested(Library lib){
         new Handler(Looper.getMainLooper()).post(()->{
             // A fresh request may arrive as Android is retiring a completed job with this ID.
-            if(!recognizing&&new ReceivedOcr(lib).next()!=-1)submitOcrJob(lib);
+            if(!recognizing&&new PdfOcr(lib).next()!=-1)submitOcrJob(lib);
         });
     }
 
     private static void submitOcrJob(Library lib){
-        lib.context.getSystemService(JobScheduler.class).schedule(builder(lib.context,RECEIVED_OCR)
+        lib.context.getSystemService(JobScheduler.class).schedule(builder(lib.context,PDF_OCR)
             .setPersisted(true).setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build());
     }
 
@@ -83,12 +83,12 @@ public final class AutoIndexJob extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params) {
-        if(params.getJobId()==RECEIVED_OCR)recognizing=true;
+        if(params.getJobId()==PDF_OCR)recognizing=true;
         Future<?> task = Indexer.worker.submit(() -> {
             boolean retry = false;
             try {
-                if(params.getJobId()==RECEIVED_OCR){
-                    ReceivedOcr queue=new ReceivedOcr(Library.get(this));
+                if(params.getJobId()==PDF_OCR){
+                    PdfOcr queue=new PdfOcr(Library.get(this));
                     long id=queue.next();
                     if(id!=-1){Indexer.checkpoint();queue.run(id);}
                 }else checkSources(getApplicationContext());
@@ -101,11 +101,11 @@ public final class AutoIndexJob extends JobService {
                 // Content-trigger jobs are one-shot. Replacing this job before completion
                 // carries forward notifications received while the scan was running.
                 if (params.getJobId() == STORAGE_CHANGE && DeviceScan.active(this)) watchStorage(this);
-                if(params.getJobId()==RECEIVED_OCR&&!shouldRetry&&new ReceivedOcr(Library.get(this)).next()!=-1){
+                if(params.getJobId()==PDF_OCR&&!shouldRetry&&new PdfOcr(Library.get(this)).next()!=-1){
                     onStartJob(params);
                     return;
                 }
-                if(params.getJobId()==RECEIVED_OCR)recognizing=false;
+                if(params.getJobId()==PDF_OCR)recognizing=false;
                 jobFinished(params, shouldRetry);
                 Indexer.notifyUi("");
             });
@@ -115,7 +115,7 @@ public final class AutoIndexJob extends JobService {
     }
 
     @Override public boolean onStopJob(JobParameters params) {
-        if(params.getJobId()==RECEIVED_OCR)recognizing=false;
+        if(params.getJobId()==PDF_OCR)recognizing=false;
         Future<?> task = running.remove(params);
         if (task != null) task.cancel(true);
         return true;
