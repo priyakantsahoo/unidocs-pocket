@@ -69,6 +69,15 @@ public class DeviceScanTest {
         assertFalse(provider.isChildDocument("inbox",Long.toString(scannedId)));
         create(root,"Download/attachment.txt","revised octagon drawing");scanner.scan();
         assertEquals(1,lib.search("octagon").length());assertEquals(0,lib.search("sundial").length());
+        org.json.JSONArray listed=lib.snapshot().getJSONArray("docs");
+        for(int i=0;i<listed.length();i++){
+            org.json.JSONObject document=listed.getJSONObject(i);
+            if("note.md".equals(document.getString("name"))){
+                assertEquals(1,new FileDeletion(lib).delete(new org.json.JSONArray().put(document)).getInt("deleted"));
+                assertFalse(new File(root,"Android/media/example/Docs/note.md").exists());
+                assertEquals(0,lib.search("notebook").length());
+            }
+        }
         ManagerEnvironment.granted=false;scanner.scan();
         assertEquals(0,lib.search("octagon").length());assertEquals(1,lib.snapshot().getJSONArray("docs").length());
         assertTrue(original.exists());DeviceScan.select(context,false);

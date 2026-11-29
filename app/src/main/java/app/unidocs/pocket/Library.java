@@ -18,18 +18,29 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,1);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,2);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,available INTEGER NOT NULL DEFAULT 1)");
+        db.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL UNIQUE,tree TEXT REFERENCES sources(uri) ON DELETE CASCADE,name TEXT NOT NULL,format TEXT NOT NULL,size INTEGER NOT NULL,modified INTEGER NOT NULL,added INTEGER NOT NULL,hash TEXT,coverage TEXT NOT NULL DEFAULT 'Queued',label TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL DEFAULT '',override TEXT,rules INTEGER NOT NULL DEFAULT 0,available INTEGER NOT NULL DEFAULT 1)");
         db.execSQL("CREATE INDEX inbox_hash ON docs(hash)");
         db.execSQL("CREATE VIRTUAL TABLE idx USING fts4(name,body,label,tokenize=unicode61)");
         db.execSQL("CREATE TRIGGER clear_index AFTER DELETE ON docs BEGIN DELETE FROM idx WHERE docid=old.id; END");
         db.execSQL("CREATE TABLE folders(name TEXT PRIMARY KEY COLLATE NOCASE)");
         db.execSQL("CREATE TABLE members(id INTEGER REFERENCES docs ON DELETE CASCADE,folder TEXT COLLATE NOCASE REFERENCES folders(name) ON DELETE CASCADE ON UPDATE CASCADE,PRIMARY KEY(id,folder))");
+        createBulkIndexes(db);
     }
-    public void onUpgrade(SQLiteDatabase db,int from,int to){throw new IllegalStateException("Unknown database version");}
+    private void createBulkIndexes(SQLiteDatabase db){
+        db.execSQL("CREATE INDEX unclassified_revision ON docs(id) WHERE rules=0 AND coverage<>'Queued'");
+        db.execSQL("CREATE TABLE pending_delete(id INTEGER PRIMARY KEY REFERENCES docs ON DELETE CASCADE)");
+    }
+    public void onUpgrade(SQLiteDatabase db,int from,int to){
+        if(from==1 && to==2){
+            db.execSQL("ALTER TABLE docs ADD COLUMN rules INTEGER NOT NULL DEFAULT 0");
+            createBulkIndexes(db);
+        }
+        else throw new IllegalStateException("Unknown database version");
+    }
     SQLiteDatabase db(){return getWritableDatabase();}
     Cursor query(String sql,String...args){return db().rawQuery(sql,args);}
     Cursor document(long id){return query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree WHERE id=?",Long.toString(id));}
@@ -58,18 +69,39 @@ final class Library extends SQLiteOpenHelper {
     void indexed(long id,String name,Extractor.Result result,String[] label){
         SQLiteDatabase db=db();db.beginTransaction();
         try{
-            db.execSQL("UPDATE docs SET coverage=?,label=?,reason=? WHERE id=?",new Object[]{result.coverage,label[0],label[1],id});
-            db.execSQL("UPDATE idx SET name=?,body=?,label=(SELECT COALESCE(override,label) FROM docs WHERE id=?) WHERE docid=?",new Object[]{name,result.text,id,id});
+            db.execSQL("UPDATE docs SET rules=1,coverage=?,label=?,reason=? WHERE id=?",new Object[]{result.coverage,label[0],label[1],id});
+            db.execSQL("UPDATE idx SET name=?,body=?,label=? WHERE docid=?",new Object[]{name,result.text,effectiveLabels(id),id});
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+    }
+    private String effectiveLabels(long id){
+        try(Cursor c=query("SELECT COALESCE(override,label) FROM docs WHERE id=?",Long.toString(id))){
+            return c.moveToFirst()?Classifier.searchLabels(c.getString(0)):"";
+        }
+    }
+    void updateClassification(){
+        while(true){
+            Indexer.checkpoint();
+            long id;String[] result;
+            try(Cursor c=query("SELECT d.id,d.name,i.body FROM docs d JOIN idx i ON i.docid=d.id WHERE d.rules=0 AND d.coverage<>'Queued' LIMIT 1")){
+                if(!c.moveToFirst())return;
+                id=c.getLong(0);result=Classifier.classify(c.getString(1),c.getString(2));
+            }
+            SQLiteDatabase db=db();db.beginTransaction();
+            try{
+                db.execSQL("UPDATE docs SET rules=1,label=?,reason=? WHERE id=?",new Object[]{result[0],result[1],id});
+                db.execSQL("UPDATE idx SET label=? WHERE docid=?",new Object[]{effectiveLabels(id),id});
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
     }
     File inbox(){File dir=new File(context.getFilesDir(),"inbox");dir.mkdirs();return dir;}
     File file(String item){return new File(inbox(),UUID.fromString(item).toString());}
     Uri uri(Cursor c){return (str(c,"tree")==null||DeviceScan.SOURCE.equals(str(c,"tree")))?DocumentsContract.buildDocumentUri(InboxProvider.AUTH,Long.toString(num(c,"id"))):Uri.parse(str(c,"item"));}
     JSONObject snapshot()throws JSONException{
         JSONObject state=new JSONObject();
+        state.put("labels",Classifier.labels());
         state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
-        state.put("started",context.getSharedPreferences("ui",0).getBoolean("started",false));
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
         Map<Long,JSONArray> memberships=new HashMap<>();
         try(Cursor c=query("SELECT id,folder FROM members ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
@@ -78,11 +110,15 @@ final class Library extends SQLiteOpenHelper {
             while(c.moveToNext()){
                 if(DeviceScan.SOURCE.equals(str(c,"tree"))&&!DeviceScan.active(context))continue;
                 long id=num(c,"id");JSONObject d=new JSONObject();
+                String label=str(c,"override")==null?str(c,"label"):str(c,"override");
                 d.put("id",id).put("name",str(c,"name")).put("type",Formats.valueOf(str(c,"format")).family)
                     .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size"))).put("added",num(c,"added"))
                     .put("source",DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):str(c,"source")).put("folders",memberships.getOrDefault(id,new JSONArray()))
-                    .put("label",str(c,"override")==null?str(c,"label"):str(c,"override"))
-                    .put("reason",str(c,"override")==null?str(c,"reason"):"Set by you.").put("coverage",str(c,"coverage"))
+                    .put("label",label).put("group",Classifier.group(label))
+                    .put("coverage",str(c,"coverage"))
+                    .put("deleteLocation",str(c,"tree")==null?"Pocket inbox":DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):
+                        str(c,"source")+" · "+DocumentsContract.getDocumentId(Uri.parse(str(c,"item"))))
+                    .put("inbox",str(c,"tree")==null).put("stamp",num(c,"modified")).put("bytes",num(c,"size"))
                     .put("available",num(c,"available")==1);
                 docs.put(d);
             }
@@ -99,12 +135,27 @@ final class Library extends SQLiteOpenHelper {
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
+    void move(JSONArray ids,String source,String destination,boolean create)throws JSONException{
+        if(ids.length()==0||destination.trim().isEmpty()||destination.length()>60)throw new IllegalArgumentException("Choose a folder.");
+        SQLiteDatabase db=db();
+        db.beginTransaction();
+        try{
+            if(create)db.execSQL("INSERT INTO folders(name) VALUES(?)",new Object[]{destination});
+            for(int i=0;i<ids.length();i++){
+                String id=Long.toString(ids.getLong(i));
+                if(source.isEmpty())db.delete("members","id=?",new String[]{id});
+                else db.delete("members","id=? AND folder=?",new String[]{id,source});
+                db.execSQL("INSERT OR IGNORE INTO members(id,folder) VALUES(?,?)",new Object[]{id,destination});
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void override(long id,String label){
-        if(!Arrays.asList("","Invoice","Receipt","Ticket","Booking").contains(label))throw new IllegalArgumentException();
+        if(!Classifier.valid(label))throw new IllegalArgumentException();
         SQLiteDatabase db=db();db.beginTransaction();
         try{
             db.execSQL("UPDATE docs SET override=? WHERE id=?",new Object[]{label,id});
-            db.execSQL("UPDATE idx SET label=? WHERE docid=?",new Object[]{label,id});db.setTransactionSuccessful();
+            db.execSQL("UPDATE idx SET label=? WHERE docid=?",new Object[]{Classifier.searchLabels(label),id});db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
     JSONArray search(String input)throws JSONException{
@@ -117,8 +168,5 @@ final class Library extends SQLiteOpenHelper {
             while(c.moveToNext())result.put(new JSONObject().put("id",c.getLong(0)).put("snippet",c.getString(1)));
         }
         return result;
-    }
-    String excerpt(long id){
-        try(Cursor c=query("SELECT substr(body,1,900) FROM idx WHERE docid=?",Long.toString(id))){return c.moveToFirst()?c.getString(0):"";}
     }
 }

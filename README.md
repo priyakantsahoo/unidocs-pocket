@@ -4,25 +4,31 @@ An offline Android document manager for Android 8.0 and newer. The approved mobi
 
 ## Try the first build
 
-1. Install the debug APK on your phone. On first launch, tap **Get started → Add documents**.
+1. Install the debug APK on your phone. Each launch opens Welcome. Tap **Get started → Add documents**.
 2. Choose **Import files** to keep a local copy, or **Connect a folder** to index a folder and its subfolders in place. The system picker controls access. Choose individual documents from Downloads when Android prevents connecting its root.
-3. Import the fictional [attachment.pdf](app/src/test/resources/attachment.pdf). Turn on airplane mode and search for **cobalt lantern**. The matching PDF should show an excerpt. Open **Document details** to see the automatic **Invoice** label and its explanation.
-4. Open **Folders → Automatic labels → Invoice** to browse by purpose. Use **Organize** on a document to file it in any number of logical folders. Folder changes preserve the original file.
+3. Import the fictional [attachment.pdf](app/src/test/resources/attachment.pdf). Turn on airplane mode and search for **cobalt lantern**. The matching PDF should show an excerpt. Open **Document details** to see the automatic **Invoice** label and search coverage.
+4. Open **Folders → Categories → Invoice** to browse by purpose. Use **Organize** on a document to file it in any number of logical folders. Folder changes preserve the original file.
 5. Use a file’s menu to share it or save a copy. From another app, share a supported attachment to **Unidocs Pocket**, or choose the **Unidocs Pocket** destination in an Android save picker.
 
 Pocket checks connected folders and device scanning sources when the app returns to the foreground. It also requests a periodic offline background check every 15 minutes. With device scanning enabled, Android media-provider changes can trigger an earlier check. Battery restrictions may delay jobs, and force-stopping Pocket suspends them until it is opened again. A missing linked file retains its library entry and folder assignments. Imports are stored in the private app inbox. Uninstalling the app removes that inbox and catalog. Use **Save a copy to…** for files you want to keep independently.
+
+## Select and manage files
+
+Tap **Select** on a document list or choose **Select documents** from a file’s menu. Check individual files or use **Select all**. **Move to folder** accepts an existing or new Pocket folder. From within a folder it preserves unrelated memberships. From the library, search or a category it assigns the destination as the only Pocket folder. File storage locations stay the same.
+
+**Delete** shows the selected names and locations before confirmation. For imported files it deletes the Pocket copy. For connected and device-scanned documents it deletes the original when write access is available. Reconnect older read-only folder grants to authorize changes. Failed files remain listed with a reason. Opening, organizing and sharing are available as accessible icon buttons in document details and the context menu.
 
 ## Optional device-wide scan
 
 On Android 11 or newer, choose **+ → Scan my device → Continue to Settings**, enable **Allow access to manage all files**, then return to Pocket. Pocket discovers supported documents in shared storage, including Downloads, Documents, mounted shared volumes and accessible Android/media folders. The scan reads originals in place. The folder picker and imports work independently.
 
-Android grants broad read/write access through this setting. Pocket only opens scanned source files for reading. It excludes Android/data, Android/obb, other private Android directories and symbolic links. Use **Device sources → Refresh library** to rescan. **Stop device scanning** forgets entries found only through the scan, including their indexed text and folder memberships. It preserves originals, inbox copies and connected folders. The separate Android permission settings button lets you revoke the system grant.
+Android grants broad read/write access through this setting. Automatic scans read files in place. Deleting a source file requires a separate confirmation. It excludes Android/data, Android/obb, other private Android directories and symbolic links. Use **Device sources → Refresh library** to rescan. **Stop device scanning** forgets entries found only through the scan, including their indexed text and folder memberships. It preserves originals, inbox copies and connected folders. The separate Android permission settings button lets you revoke the system grant.
 
 ## Classification and search
 
-SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. The four rule-based purpose labels are Invoice, Receipt, Booking and Ticket. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
+SQLite FTS4 indexes filenames, purpose labels and extracted text. Queries match word prefixes. Rules recognize Finance, Identity, Letters, Articles, Education, Legal, and Travel. Finance also groups invoices and receipts. Travel groups tickets and bookings. Existing indexed text is reclassified after upgrade and manual choices take precedence. Document details show metadata, while matching excerpts appear in search results. A match needs a heading or filename cue and supporting text. A manual label change takes priority on subsequent scans.
 
-| File format | Content search in 0.1.2 |
+| File format | Content search in 0.1.3 |
 | --- | --- |
 | Text PDF | Embedded, extractable text, up to the first 300 pages |
 | DOCX, XLSX, PPTX | Office XML content, including shared spreadsheet strings and slide text |

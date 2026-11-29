@@ -20,6 +20,7 @@ public final class MainActivity extends Activity {
     private Library lib;
     private Indexer indexer;
     private long exportId=-1;
+    private boolean systemHandoff,welcomeOnReturn;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable refresh=()->{if(web!=null)web.evaluateJavascript("window.refreshPocket && refreshPocket()",null);};
     private final Indexer.Listener listener=message->main.post(()->{
@@ -63,7 +64,15 @@ public final class MainActivity extends Activity {
         Indexer.listener=listener;
         receive(getIntent());
     }
-    @Override protected void onResume(){super.onResume();Indexer.listener=listener;
+    private void handoff(Intent intent,int request){
+        systemHandoff=true;
+        try{startActivityForResult(intent,request);}
+        catch(RuntimeException e){systemHandoff=false;throw e;}
+    }
+    private void welcome(){if(web!=null)web.evaluateJavascript("window.showPocketWelcome && showPocketWelcome()",null);}
+    @Override protected void onUserLeaveHint(){super.onUserLeaveHint();welcomeOnReturn=!systemHandoff;}
+    @Override protected void onStart(){super.onStart();if(welcomeOnReturn)welcome();}
+    @Override protected void onResume(){super.onResume();systemHandoff=false;welcomeOnReturn=false;Indexer.listener=listener;
         if(DeviceScan.selected(this)&&!DeviceScan.granted()){
             DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
         }
@@ -75,7 +84,9 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putLong("exportId",exportId);}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);receive(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);
+        if(Intent.ACTION_MAIN.equals(intent.getAction())&&intent.hasCategory(Intent.CATEGORY_LAUNCHER))welcome();
+        receive(intent);}
     @Override public void onBackPressed(){web.evaluateJavascript("typeof pocketBack==='function' && pocketBack()",result->{if(!"true".equals(result))finish();});}
     private void receive(Intent intent){
         if(intent==null)return;String action=intent.getAction();
@@ -93,7 +104,7 @@ public final class MainActivity extends Activity {
             .setMessage(items.isEmpty()?"Keep this text in your Pocket inbox.":"Keep "+items.size()+" shared document(s) in your Pocket inbox.")
             .setNegativeButton("Cancel",(d,w)->setIntent(new Intent()))
             .setPositiveButton("Save",(d,w)->{
-                setIntent(new Intent());getSharedPreferences("ui",0).edit().putBoolean("started",true).apply();
+                setIntent(new Intent());
                 if(items.isEmpty())work(()->{
                     try(InputStream in=new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8))){
                         Indexer.notifyUi(indexer.importStream("Shared text.txt",Formats.TXT,in));}
@@ -129,7 +140,8 @@ public final class MainActivity extends Activity {
         if(request==FILES){Set<Uri> uris=new LinkedHashSet<>();collect(data,uris);imports(uris);}
         if(request==TREE&&uri!=null){work(()->{
             if(InboxProvider.AUTH.equals(uri.getAuthority()))throw new IOException("Pocket already indexes its inbox.");
-            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);indexer.connect(uri);
+            int grants=data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            getContentResolver().takePersistableUriPermission(uri,grants);indexer.connect(uri);
         });}
         if(request==EXPORT&&uri!=null){
             long id=exportId;exportId=-1;work(()->{
@@ -153,11 +165,11 @@ public final class MainActivity extends Activity {
         if(enabling&&DeviceScan.granted()){enableDeviceScan();return;}
         try{
             Intent intent=new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName()));
-            if(enabling)startActivityForResult(intent,DEVICE_PERMISSION);else startActivity(intent);
+            handoff(intent,enabling?DEVICE_PERMISSION:-1);
         }catch(ActivityNotFoundException e){
             try{
                 Intent fallback=new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-                if(enabling)startActivityForResult(fallback,DEVICE_PERMISSION);else startActivity(fallback);
+                handoff(fallback,enabling?DEVICE_PERMISSION:-1);
             }catch(ActivityNotFoundException missing){toast("This phone does not offer the All files access settings screen.");}
         }
     }
@@ -166,25 +178,23 @@ public final class MainActivity extends Activity {
             if(!c.moveToFirst())throw new FileNotFoundException();Uri uri=lib.uri(c);
             String mime=Formats.valueOf(Library.str(c,"format")).mime,name=Library.str(c,"name");
             if("export".equals(action)){
-                exportId=id;startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,name),EXPORT);return;
+                exportId=id;handoff(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE,name),EXPORT);return;
             }
             Intent send;
             if("open".equals(action))send=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime);
             else send=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri);
             send.setClipData(ClipData.newRawUri(name,uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send,"open".equals(action)?"Open document":"Share a copy"));
+            handoff(Intent.createChooser(send,"open".equals(action)?"Open document":"Share a copy"),-1);
         }catch(Exception e){toast("Could not open the document. Check access and installed apps.");}
     }
     public final class Bridge {
         @JavascriptInterface public String state(){try{return lib.snapshot().toString();}catch(Exception e){throw new IllegalStateException(e);}}
-        @JavascriptInterface public void start(){getSharedPreferences("ui",0).edit().putBoolean("started",true).apply();}
         @JavascriptInterface public String search(String q){try{return lib.search(q).toString();}catch(Exception e){return "[]";}}
-        @JavascriptInterface public String excerpt(long id){return lib.excerpt(id);}
         @JavascriptInterface public void picker(boolean tree){runOnUiThread(()->{
             try{
                 Intent i=new Intent(tree?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT);
                 if(!tree)i.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
-                i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);startActivityForResult(i,tree?TREE:FILES);
+                i.putExtra(Intent.EXTRA_LOCAL_ONLY,true);handoff(i,tree?TREE:FILES);
             }catch(ActivityNotFoundException e){toast("A system document picker is required.");}
         });}
         @JavascriptInterface public void deviceScan(String action){
@@ -208,6 +218,16 @@ public final class MainActivity extends Activity {
             }catch(Exception e){return "That folder name is already in use.";}
         }
         @JavascriptInterface public void file(long id,String folders)throws JSONException{lib.memberships(id,new JSONArray(folders));}
+        @JavascriptInterface public String move(String ids,String source,String destination,boolean create){
+            try{lib.move(new JSONArray(ids),source,destination,create);return "";}
+            catch(Exception e){return "Move failed. Check the folder name and try again.";}
+        }
+        @JavascriptInterface public void deleteFiles(String items){
+            work(()->{
+                JSONObject report=new FileDeletion(lib).delete(new JSONArray(items));
+                runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.bulkDeleted && window.bulkDeleted("+report+")",null);});
+            });
+        }
         @JavascriptInterface public void label(long id,String value){lib.override(id,value);}
     }
 }

@@ -79,6 +79,8 @@ final class Indexer {
         if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
     }
     void resume(){
+        new FileDeletion(lib).recover();
+        lib.updateClassification();
         List<Long> ids=new ArrayList<>();
         try(Cursor c=lib.query("SELECT id FROM docs WHERE coverage='Queued' AND available=1")){while(c.moveToNext())ids.add(c.getLong(0));}
         for(long id:ids){checkpoint();index(id);}
