@@ -102,7 +102,7 @@ Object.assign(actions,{
   smartInbox:()=>go('Smart Inbox'),chooseCopy,exclusions,
   reviewOne:id=>markReviewed([Number(id)]),reviewSelected:()=>markReviewed([...route.chosen]),
   ignoreAsk:id=>{
-    const d=doc(id);if(!d||!d.directory)return;
+    const d=readDocs([Number(id)])[0];if(!d||!d.directory)return;
     modal('Ignore this folder?','<p class="fine">'+esc(d.directoryLabel)+' and its subfolders will be hidden from Pocket. Your files stay on the device. Restore the folder from Ignored folders.</p><div class="decision">'+button('close','Cancel','','btn alt')+button('ignoreDirectory','Ignore folder',id)+'</div>');
   },
   ignoreDirectory:id=>{Pocket.ignoreDirectory(Number(id));close();reloadModel();render();toast('Folder ignored');},

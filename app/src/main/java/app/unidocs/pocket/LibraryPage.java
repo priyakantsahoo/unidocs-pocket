@@ -76,7 +76,7 @@ final class LibraryPage {
             ids(ids,select+" AND last_opened>0"+ordering+" LIMIT "+(6-fresh),bind);
         }else ids(ids,select+ordering+" LIMIT "+(page.equals("Library")?6:SIZE)+" OFFSET "+offset,bind);
         String keys=idList(ids);
-        JSONArray records=lib.records(keys);
+        JSONArray records=lib.records(keys,false,page.equals("Smart Inbox"));
         Map<Long,JSONObject> byId=new HashMap<>();
         for(int i=0;i<records.length();i++){JSONObject row=records.getJSONObject(i);byId.put(row.getLong("id"),row);}
         if(!match.isEmpty()&&ids.length()>0){

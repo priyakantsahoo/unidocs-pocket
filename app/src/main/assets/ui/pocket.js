@@ -163,7 +163,7 @@ function folders(){
   return '<p class="eyebrow">Your collections</p>'+title('Folders','Group documents across device locations.',iconButton('newFolder','plus','Create a folder','','add'))+
     '<button class="unfiled-row" '+act('unfiled')+'>'+icon('folders')+'<span>Unfiled documents</span><strong>'+counts.unfiled+'</strong>'+icon('arrow')+'</button><div class="stack">'+model.folders.map(f=>'<button class="folder-line" '+act('folder',f)+'><span class="folder-icon">'+icon('folders')+'</span><span class="file-info"><strong>'+esc(f)+'</strong><span class="sub">'+countLabel((counts.folders[f]||0),'document')+'</span></span>'+icon('arrow')+'</button>').join('')+'</div>'+subhead('Categories')+'<div class="chips">'+model.labels.map(label=>button('category',label+' · '+(counts.labels[label]||0),label,'chip')).join('')+'</div>';
 }
-function searchResults(){
+function searchResults(quiet=false){
   clearTimeout(searchTimer);
   const token=++searchToken;
   const box=document.querySelector('#results');
@@ -171,17 +171,20 @@ function searchResults(){
   if(!q&&(!route.type||route.type==='All')){
     model.docs=[];box.innerHTML='<p class="fine">Enter a word or choose a file type.</p>';return;
   }
-  box.innerHTML='<p class="fine" role="status">Searching…</p>';
+  if(!quiet)box.innerHTML='<p class="fine" role="status">Searching…</p>';
   searchTimer=setTimeout(()=>Pocket.searchPage(requestForRoute(),token),120);
 }
 window.searchComplete=(token,data)=>{
   if(route.page!=='Search'||token!==searchToken)return;
   const box=document.querySelector('#results');
   if(data.error){box.textContent=data.error;return;}
-  acceptPage(data);
+  const stamp=JSON.stringify([requestForRoute(),data,model.sort]);
+  if(box.dataset.stamp===stamp&&box.querySelector('.section-head'))return;
+  acceptPage(data);box.dataset.stamp=stamp;
   box.innerHTML=subhead(countLabel(data.total,'result'))+rows(data.docs,route.query)+pager();
 };
-function render(){
+let lastPaint="";
+function render(onlyChanges=false){
   const p=route.page;
   clearTimeout(searchTimer);searchToken++;
   if(p!=='Welcome'){
@@ -189,6 +192,11 @@ function render(){
     if(p==='Detail')model.docs=readDocs([route.id]);
     else if(!['Folders','Search','Types'].includes(p))acceptPage(JSON.parse(Pocket.page(requestForRoute(),false)));
   }
+  if(!['Welcome','Folders','Detail','Search','Types'].includes(p)){
+    const stamp=JSON.stringify([requestForRoute(),route.page,model.sort,pageData]);
+    if(onlyChanges&&stamp===lastPaint)return;
+    lastPaint=stamp;
+  }else lastPaint='';
   document.querySelector('#phone').classList.toggle('first-run',p==='Welcome');
   const hour=new Date().getHours();
   const greeting=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
@@ -223,11 +231,7 @@ function render(){
   } else if(p==='Selection'){renderSelection();
   } else if(p==='Types')screen.innerHTML=back()+title('File types','Automatically grouped by format.')+'<div class="stack">'+tiles(true)+'</div>';
   else {
-    let list=docs(), label=p;
-    if(p==='Folder'){label=route.value;list=list.filter(d=>d.folders.includes(label));}
-    if(p==='Label'){label=route.value;list=list.filter(d=>d.label===label||d.group===label);}
-    if(p==='Type'){label=route.value;list=list.filter(d=>d.type===label);}
-    if(p==='Unfiled')list=list.filter(d=>!d.folders.length);
+    const list=docs(),label=['Folder','Label','Type'].includes(p)?route.value:p;
     screen.innerHTML=back()+title(label,countLabel(pageData.total,'document'),p==='Folder'?iconButton('manage','more','Manage folder',label):'')+
       (p==='Unfiled'?'<p class="fine">Use a document’s action menu to file it in a folder.</p>':'')+rows(list)+pager();
   }
@@ -236,8 +240,8 @@ function go(page,props={}){trail.push(route);route={page,...props};render();scre
 function tab(page){trail=[];route={page};render();screen.scrollTop=0;screen.focus();}
 function toast(msg){const n=document.querySelector('#notice');n.textContent=msg;n.className='show';clearTimeout(timer);timer=setTimeout(()=>n.className='',3000);}
 function modal(title,html){sheetBody.innerHTML='<div class="sheet-head"><h2 id="sheet-title">'+esc(title)+'</h2>'+iconButton('close','close','Close')+'</div>'+html;if(!sheet.open)sheet.showModal();sheet.scrollTop=0;}
-function close(){if(sheet.open)sheet.close();}
-function organize(id){const d=doc(id);modal('Organize document','<p class="fine">'+esc(d.name)+' can belong to several folders.</p><div class="stack">'+model.folders.map(f=>'<label class="check"><input name="membership" type="checkbox" value="'+esc(f)+'" '+(d.folders.includes(f)?'checked':'')+'>'+esc(f)+'</label>').join('')+'</div>'+button('newDuring','Create a folder',id,'link')+button('saveMembership','Save folders',id,'btn full'));}
+function close(){if(deleting)return;if(sheet.open)sheet.close();}
+function organize(id){const d=readDocs([Number(id)])[0];if(!d)return;modal('Organize document','<p class="fine">'+esc(d.name)+' can belong to several folders.</p><div class="stack">'+model.folders.map(f=>'<label class="check"><input name="membership" type="checkbox" value="'+esc(f)+'" '+(d.folders.includes(f)?'checked':'')+'>'+esc(f)+'</label>').join('')+'</div>'+button('newDuring','Create a folder',id,'link')+button('saveMembership','Save folders',id,'btn full'));}
 function nameForm(current='',id=''){modal(current?'Rename folder':'Create a folder','<form id="folder-form"><label>Folder name<input class="field" id="folder-name" maxlength="60" required value="'+esc(current)+'" autofocus></label><p class="fine" id="error" role="alert"></p><button class="btn full">Save folder</button></form>');document.querySelector('#folder-form').onsubmit=e=>{
   e.preventDefault();const input=document.querySelector('#folder-name'),f=input.value.trim();
   if(!f||model.folders.some(v=>v!==current&&v.toLowerCase()===f.toLowerCase())){document.querySelector('#error').textContent='Enter a unique folder name.';return;}
@@ -268,12 +272,13 @@ function updateDocument(id){
   if(row)row.outerHTML=documentRow(updated,'',sortPreference().key==='activity'&&!updated.lastOpened?updated.creationDate:updated.documentDate);
   if(route.page==='Library'&&previous.reviewed!==updated.reviewed)render();
 }
+window.sourceStatus=()=>{if(sheet.open&&document.querySelector("#sheet-title")?.textContent==="Device sources"){settingsDirty=true;sources();}};
 function reloadModel(){settingsDirty=true;}
 window.refreshPocket=()=>{
   if(route.page==='Welcome'){settingsDirty=true;return;}
   reloadModel();
-  if(route.page==='Search'){searchResults();return;}
-  render();
+  if(route.page==='Search'){ensureSettings();searchResults(true);return;}
+  render(true);
   if(sheet.open && document.querySelector('#sheet-title').textContent==='Device sources')sources();
 };
 window.pocketBack=()=>{
@@ -312,7 +317,7 @@ const actions={
   category:value=>go('Label',{value}),
   label:id=>modal('Document classification','<p class="fine">Your choice is kept when the file is indexed again.</p><div class="stack">'+[...model.labels,'Unclassified'].map(label=>button('setLabel',label,Number(id)+'|'+label,'btn alt')).join('')+'</div>'),
   setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);close();updateDocument(id);},
-  menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+(copyGroup(id)?option('chooseCopy','folders','Manage identical copies','Choose a copy to keep',id):'')+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
+  menu:id=>{const file=readDocs([Number(id)])[0];if(!file)return;modal(file.name,documentActions(id)+'<div class="stack">'+(copyGroup(id)?option('chooseCopy','folders','Manage identical copies','Choose a copy to keep',id):'')+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!file.reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(file.directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>');},
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
   add:()=>modal('Add documents','<div class="stack">'+option('smartScan','camera','Smart Scan','Capture pages and save a searchable scan in Pocket')+option('pick','word','Import files','Keep selected documents in the Pocket inbox')+option('tree','folders','Connect a folder','Index files in their original location')+deviceOption()+'</div>'),
@@ -334,6 +339,11 @@ function startSelection(first){
   close();
   const filter={...route,page:route.page==='Library'?'All documents':route.page};
   go('Selection',{filter,offset:route.offset||0,reviewing:route.page==='Smart Inbox',chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
+  if(first&&!docs().some(d=>d.id===Number(first))){
+    const ids=JSON.parse(Pocket.page(requestForRoute(),true)).ids;
+    const index=ids.indexOf(Number(first));
+    if(index>=0){route.offset=Math.floor(index/pageSize)*pageSize;render();}
+  }
   const selected=screen.querySelector('input[data-select-id]:checked');
   if(selected)selected.closest('label').scrollIntoView({block:'nearest'});
 }
@@ -363,17 +373,38 @@ function chooseDestination(){
   document.querySelector('#move-form').onsubmit=e=>{
     e.preventDefault();
     const create=select.value==='new',destination=create?name.value.trim():destinations[Number(select.value)];
-    const error=Pocket.move(JSON.stringify([...route.chosen]),source,destination,create);
-    if(error){document.querySelector('#move-error').textContent=error;return;}
-    const count=route.chosen.size;close();reloadModel();actions.back();toast(countLabel(count,'document')+' moved to '+destination);
+    const count=route.chosen.size;
+    deleting=true;
+    for(const control of e.target.elements)control.disabled=true;
+    document.querySelector('#move-error').textContent='Moving documents…';
+    window.moveFinished=error=>{
+      deleting=false;
+      if(error){
+        for(const control of document.querySelector('#move-form').elements)control.disabled=false;
+        document.querySelector('#move-error').textContent=error;
+      }else{close();reloadModel();actions.back();toast(countLabel(count,'document')+' moved to '+destination);}
+      if(welcomeAfterDelete){welcomeAfterDelete=false;window.showPocketWelcome();}
+    };
+    Pocket.move(JSON.stringify([...route.chosen]),source,destination,create);
   };
 }
 function confirmDeletion(){
   const files=selectedDocs();
   if(!files.length)return;
-  modal('Delete '+countLabel(files.length,'file')+'?', '<p class="fine">This permanently deletes the listed files and removes them from all Pocket folders.</p><ul class="delete-list">'+
-    files.map(d=>'<li><strong>'+esc(d.name)+'</strong><span class="sub">'+(d.inbox?'Pocket inbox copy':'Original · '+esc(d.deleteLocation||d.source))+'</span></li>').join('')+
-    '</ul><div class="decision">'+button('close','Cancel','','btn alt')+'<button id="confirm-delete" class="btn danger">Delete permanently</button></div>');
+  let offset=0;
+  modal('Delete '+countLabel(files.length,'file')+'?', '<p class="fine">This permanently deletes the listed files and removes them from all Pocket folders.</p><ul class="delete-list"></ul><div class="page-nav" id="delete-pages"></div><div class="decision">'+button('close','Cancel','','btn alt')+'<button id="confirm-delete" class="btn danger">Delete permanently</button></div>');
+  function showFiles(){
+    sheet.querySelector('.delete-list').innerHTML=files.slice(offset,offset+pageSize).map(d=>'<li><strong>'+esc(d.name)+'</strong><span class="sub">'+(d.inbox?'Pocket inbox copy':'Original · '+esc(d.deleteLocation||d.source))+'</span></li>').join('');
+    const controls=sheet.querySelector('#delete-pages');
+    controls.replaceChildren();
+    if(files.length<=pageSize)return;
+    for(const [label,step] of [['Previous',-1],['Next',1]]){
+      const b=document.createElement('button');b.className='btn alt';b.textContent=label;
+      b.disabled=step<0?offset===0:offset+pageSize>=files.length;
+      b.onclick=()=>{offset+=step*pageSize;showFiles();};controls.append(b);
+    }
+  }
+  showFiles();
   const snapshot=files.map(d=>({id:d.id,stamp:d.stamp,bytes:d.bytes}));
   document.querySelector('#confirm-delete').onclick=()=>{
     deleting=true;sheetBody.innerHTML='<h2 id="sheet-title">Deleting files…</h2>';
@@ -437,6 +468,7 @@ screen.addEventListener('change',e=>{
   const id=Number(e.target.dataset.selectId);
   if(e.target.checked)route.chosen.add(id);else route.chosen.delete(id);
   screen.querySelector('.subtitle').textContent=route.chosen.size+' selected';
+  screen.querySelector('[data-action=selectAll]').textContent=route.chosen.size===pageData.total?'Clear selection':'Select all';
   for(const b of nav.querySelectorAll('button'))b.disabled=!route.chosen.size;
 });
 sheet.addEventListener('cancel',e=>{if(deleting)e.preventDefault();});

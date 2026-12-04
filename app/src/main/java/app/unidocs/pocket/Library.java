@@ -18,7 +18,7 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,11);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,12);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
@@ -34,6 +34,7 @@ final class Library extends SQLiteOpenHelper {
         createFingerprints(db);
         createPdfOcr(db);
         addListIndexes(db);
+        addVerification(db);
     }
     private void createPdfOcr(SQLiteDatabase db){
         db.execSQL("ALTER TABLE docs ADD COLUMN ocr_hash TEXT");
@@ -116,6 +117,7 @@ final class Library extends SQLiteOpenHelper {
         if(from<9 && to>=9)db.execSQL("ALTER TABLE docs ADD COLUMN scan INTEGER NOT NULL DEFAULT 0");
         if(from<10 && to>=10)createPdfOcr(db);
         if(from<11 && to>=11)addListIndexes(db);
+        if(from<12 && to>=12)addVerification(db);
     }
     private static final ThreadLocal<android.icu.text.RuleBasedCollator> NAMES=ThreadLocal.withInitial(()->{
         android.icu.text.RuleBasedCollator collator=(android.icu.text.RuleBasedCollator)android.icu.text.Collator.getInstance();
@@ -123,6 +125,10 @@ final class Library extends SQLiteOpenHelper {
         collator.setStrength(android.icu.text.Collator.PRIMARY);
         return collator;
     });
+    private void addVerification(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE docs ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0");
+        db.execSQL("ALTER TABLE docs ADD COLUMN measured_size INTEGER NOT NULL DEFAULT -1");
+    }
     static byte[] nameKey(String name){return NAMES.get().getCollationKey(name).toByteArray();}
     private void addListIndexes(SQLiteDatabase db){
         db.execSQL("ALTER TABLE docs ADD COLUMN name_key BLOB");
@@ -242,11 +248,12 @@ final class Library extends SQLiteOpenHelper {
         return state.put("sources",sources);
     }
     String visible(){return INCLUDED+(DeviceScan.active(context)?"":" AND (d.tree IS NULL OR d.tree<>'"+DeviceScan.SOURCE+"')");}
-    JSONArray records(String ids)throws JSONException{
+    JSONArray records(String ids)throws JSONException{return records(ids,true,false);}
+    JSONArray records(String ids,boolean details,boolean inboxReview)throws JSONException{
         Map<Long,JSONArray> memberships=new HashMap<>();
-        try(Cursor c=query("SELECT id,folder FROM members WHERE id IN ("+ids+") ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
+        if(details)try(Cursor c=query("SELECT id,folder FROM members WHERE id IN ("+ids+") ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
         Map<Long,Integer> ocrProgress=new HashMap<>();
-        try(Cursor c=query("SELECT q.id,count(p.page) FROM pdf_ocr q LEFT JOIN pdf_ocr_pages p ON q.id=p.id WHERE q.id IN ("+ids+") GROUP BY q.id")){
+        if(details)try(Cursor c=query("SELECT q.id,count(p.page) FROM pdf_ocr q LEFT JOIN pdf_ocr_pages p ON q.id=p.id WHERE q.id IN ("+ids+") GROUP BY q.id")){
             while(c.moveToNext())ocrProgress.put(c.getLong(0),c.getInt(1));
         }
         JSONArray docs=new JSONArray();
@@ -259,21 +266,21 @@ final class Library extends SQLiteOpenHelper {
                     .put("documentDate",saved>0?saved:created>0?created:Math.max(0,modified))
                     .put("dateKind",saved>0?"Last saved":created>0?"Created":"File modified");
                 d.put("id",id).put("name",str(c,"name")).put("type",Formats.valueOf(str(c,"format")).family)
-                    .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size"))).put("added",num(c,"added"))
-                    .put("source",DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):str(c,"source")).put("folders",memberships.getOrDefault(id,new JSONArray()))
-                    .put("label",label).put("group",Classifier.group(label))
-                    .put("suggestion",str(c,"override")==null?str(c,"suggestion"):"")
+                    .put("size",android.text.format.Formatter.formatShortFileSize(context,num(c,"size")))
+                    .put("source",DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):str(c,"source"))
+                    .put("label",label).put("favorite",num(c,"favorite")==1).put("lastOpened",num(c,"last_opened"))
+                    .put("available",num(c,"available")==1).put("reviewed",num(c,"reviewed")==1);
+                if(details||inboxReview)d.put("suggestion",str(c,"override")==null?str(c,"suggestion"):"")
                     .put("classificationReason",str(c,"override")==null?str(c,"reason"):"")
-                    .put("coverage",str(c,"coverage"))
+                    .put("directory",str(c,"directory")).put("directoryLabel",str(c,"directory_label"));
+                if(details)d.put("added",num(c,"added")).put("folders",memberships.getOrDefault(id,new JSONArray()))
+                    .put("group",Classifier.group(label)).put("coverage",str(c,"coverage"))
                     .put("canRecognize",num(c,"available")==1&&num(c,"scan")==0&&"PDF".equals(str(c,"format"))
                         &&(Extractor.IMAGE_ONLY.equals(str(c,"coverage"))||str(c,"coverage").contains("retry OCR")))
                     .put("ocrPages",ocrProgress.getOrDefault(id,-1))
                     .put("deleteLocation",str(c,"tree")==null?"Pocket inbox":DeviceScan.SOURCE.equals(str(c,"tree"))?str(c,"item"):
                         str(c,"source")+" · "+DocumentsContract.getDocumentId(Uri.parse(str(c,"item"))))
-                    .put("inbox",str(c,"tree")==null).put("stamp",num(c,"modified")).put("bytes",num(c,"size"))
-                    .put("reviewed",num(c,"reviewed")==1).put("directory",str(c,"directory")).put("directoryLabel",str(c,"directory_label"))
-                    .put("favorite",num(c,"favorite")==1).put("lastOpened",num(c,"last_opened"))
-                    .put("available",num(c,"available")==1);
+                    .put("inbox",str(c,"tree")==null).put("stamp",modified).put("bytes",num(c,"size"));
                 docs.put(d);
             }
         }

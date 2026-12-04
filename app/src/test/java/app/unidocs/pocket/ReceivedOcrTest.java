@@ -102,6 +102,23 @@ public class ReceivedOcrTest {
         assertFalse(queue.request(id));
     }
 
+    @Test public void missingProviderMetadataUsesMeasuredLengthAndRechecksOnDemand()throws Exception{
+        Uri tree=DocumentsContract.buildTreeDocumentUri("test.pdfs","root");
+        Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,"memo");
+        byte[][] source={"original".getBytes("UTF-8")};
+        int[] reads={0};
+        Shadows.shadowOf(context.getContentResolver()).registerInputStreamSupplier(uri,()->{reads[0]++;return new ByteArrayInputStream(source[0]);});
+        lib.db().execSQL("INSERT OR IGNORE INTO sources VALUES(?,'Downloads','Connected')",new Object[]{tree.toString()});
+        long id=indexer.link(uri.toString(),tree.toString(),"memo.md",Formats.MD,-1,0,"Downloads/","Downloads");
+        int initial=reads[0];assertTrue(initial>0);
+        indexer.link(uri.toString(),tree.toString(),"memo.md",Formats.MD,-1,0,"Downloads/","Downloads");
+        assertEquals(initial,reads[0]);
+        try(Cursor c=lib.document(id)){assertTrue(c.moveToFirst());assertEquals(8,Library.num(c,"measured_size"));}
+        source[0]="replaced".getBytes("UTF-8");indexer.verifyUnknown=true;
+        indexer.link(uri.toString(),tree.toString(),"memo.md",Formats.MD,-1,0,"Downloads/","Downloads");
+        assertEquals(1,lib.search("replaced").length());
+    }
+
     @Test public void protectedReplacementIsRecheckedBeforeRecognizing()throws Exception{
         byte[] input=imagePdf("source");
         indexer.importStream("policy.pdf",Formats.PDF,new ByteArrayInputStream(input));

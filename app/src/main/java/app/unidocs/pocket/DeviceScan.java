@@ -59,6 +59,38 @@ final class DeviceScan {
     private final Indexer indexer;
     private final Library lib;
     DeviceScan(Indexer indexer){this.indexer=indexer;lib=indexer.lib;}
+    boolean refreshMediaItem(Uri uri,Set<Uri> affectedTrees){
+        if(!"media".equals(uri.getAuthority()))return false;
+        try{
+            android.content.ContentUris.parseId(uri);
+            String path;
+            try(Cursor c=lib.context.getContentResolver().query(uri,new String[]{android.provider.MediaStore.MediaColumns.DATA},null,null,null)){
+                if(c==null||!c.moveToFirst()||c.isNull(0))return false;
+                path=c.getString(0);
+            }
+            File file=new File(path).getCanonicalFile();
+            Map<String,File> volumes=volumes(lib.context);
+            boolean accessible=false;
+            for(File volume:volumes.values())if(allowed(file,volume)){accessible=true;break;}
+            if(!accessible||!file.isFile())return false;
+            Formats format=Formats.detect(file.getName(),null);
+            if(format==null)return true;
+            String directory=file.getParent()+"/";
+            if(Library.excluded(directory,lib.exclusions()))return true;
+            // A connected tree owns its entries even when MediaStore also reports them.
+            try(Cursor c=lib.query("SELECT uri FROM sources WHERE uri<>?",SOURCE)){
+                while(c.moveToNext()){
+                    Uri tree=Uri.parse(c.getString(0));
+                    File root=externalDocument(DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree)),volumes);
+                    if(root==null)return false;
+                    if(file.getPath().startsWith(root.getPath()+"/")){affectedTrees.add(tree);return true;}
+                }
+            }
+            lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Connected')",new Object[]{SOURCE,"Device documents"});
+            indexer.link(file.getPath(),SOURCE,file.getName(),format,file.length(),file.lastModified(),directory,file.getParent());
+            return true;
+        }catch(IOException|IllegalArgumentException|SecurityException unavailable){return false;}
+    }
     void scan(){
         if(!active(lib.context)){forget(lib);return;}
         lib.db().execSQL("INSERT OR IGNORE INTO sources(uri,name,status) VALUES(?,?,'Scanning…')",new Object[]{SOURCE,"Device documents"});
@@ -106,6 +138,6 @@ final class DeviceScan {
         status("Scanned "+found.size()+" documents"+(unreadable==0?"":" · some paths unavailable"));
     }
     private void status(String status){
-        lib.db().execSQL("UPDATE sources SET status=? WHERE uri=?",new Object[]{status,SOURCE});Indexer.notifyUi("");
+        lib.db().execSQL("UPDATE sources SET status=? WHERE uri=?",new Object[]{status,SOURCE});indexer.publishChanges();Indexer.notifyStatus();
     }
 }

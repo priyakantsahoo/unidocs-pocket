@@ -28,14 +28,16 @@ public final class MainActivity extends Activity {
     private boolean systemHandoff,welcomeOnReturn,preparingScanner,resumed,returningFromScanner;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable refresh=()->{if(web!=null)web.evaluateJavascript("window.refreshPocket && refreshPocket()",null);};
-    private final Indexer.Listener listener=message->main.post(()->{
+    private final Indexer.Listener listener=new Indexer.Listener(){
+      public void sourceStatus(){main.post(()->{if(web!=null)web.evaluateJavascript("window.sourceStatus && sourceStatus()",null);});}
+      public void changed(String message){main.post(()->{
         if(isDestroyed())return;
         if(!message.isEmpty())toast(message);
         main.removeCallbacks(refresh);main.postDelayed(refresh,140);
-    });
+    });}};
     private interface Job {void run() throws Exception;}
     private void work(Job job){
-        Indexer.worker.execute(()->{try{job.run();}catch(Exception e){Indexer.notifyUi("Could not complete this action. "+message(e));}finally{Indexer.notifyUi("");}});
+        Indexer.worker.user(()->{try{job.run();}catch(Exception e){Indexer.notifyUi("Could not complete this action. "+message(e));}finally{Indexer.notifyUi("");}});
     }
     private static String message(Exception e){return e.getMessage()==null?"Check file access and try again.":e.getMessage();}
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
@@ -82,7 +84,7 @@ public final class MainActivity extends Activity {
         if(DeviceScan.selected(this)&&!DeviceScan.granted()){
             DeviceScan.select(this,false);work(()->DeviceScan.forget(lib));
         }
-        if(!returningFromScanner)work(()->AutoIndexJob.checkSources(getApplicationContext()));
+        if(!returningFromScanner)AutoIndexJob.onResumeCheck(getApplicationContext());
         returningFromScanner=false;
         main.post(refresh);}
     @Override protected void onDestroy(){
@@ -126,7 +128,7 @@ public final class MainActivity extends Activity {
                 try{if(indexer.importFile(uri).equals("Already in Pocket"))existing++;else saved++;}
                 catch(Exception e){failed++;}
             }
-            new DuplicateReview(lib).updateFingerprints();
+            DuplicateReview.schedule(lib);
             InboxProvider.notifyInbox(lib);
             Indexer.notifyUi(saved+" saved"+(existing>0?" · "+existing+" already in Pocket":"")+(failed>0?" · "+failed+" unsupported or unreadable":""));
         });
@@ -243,7 +245,7 @@ public final class MainActivity extends Activity {
                 try{
                     DuplicateReview review=new DuplicateReview(lib);
                     report=review.clean(keep,digest,new JSONArray(items));
-                    review.updateFingerprints();
+                    DuplicateReview.schedule(lib);
                 }catch(Exception e){report=new JSONObject().put("error","Cleanup was interrupted. Check the file locations.");}
                 JSONObject result=report;
                 runOnUiThread(()->{if(web!=null)web.evaluateJavascript("window.duplicatesCleaned("+keep+","+result+")",null);});
@@ -299,10 +301,10 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void retryOcr(long id){
             work(()->{
-                if(lib.retryScan(id)){indexer.index(id);InboxProvider.notifyInbox(lib);}
+                if(lib.retryScan(id)){lib.queueCameraOcr(id);indexer.finishScanInBackground(id);InboxProvider.notifyInbox(lib);}
             });
         }
-        @JavascriptInterface public void refreshSources(){work(()->{indexer.resume();indexer.refresh();Indexer.notifyUi("Library refreshed");});}
+        @JavascriptInterface public void refreshSources(){work(()->{Indexer manual=new Indexer(getApplicationContext());manual.verifyUnknown=true;manual.resume();manual.refresh();Indexer.notifyUi("Library refreshed");});}
         @JavascriptInterface public void document(String action,long id){runOnUiThread(()->documentAction(action,id));}
         @JavascriptInterface public String folder(String op,String original,String name){
             try{
@@ -314,9 +316,14 @@ public final class MainActivity extends Activity {
             }catch(Exception e){return "That folder name is already in use.";}
         }
         @JavascriptInterface public void file(long id,String folders)throws JSONException{lib.memberships(id,new JSONArray(folders));}
-        @JavascriptInterface public String move(String ids,String source,String destination,boolean create){
-            try{lib.move(new JSONArray(ids),source,destination,create);return "";}
-            catch(Exception e){return "Move failed. Check the folder name and try again.";}
+        @JavascriptInterface public void move(String ids,String source,String destination,boolean create){
+            work(()->{
+                String error="";
+                try{lib.move(new JSONArray(ids),source,destination,create);}
+                catch(Exception failure){error="Move failed. Check the folder name and try again.";}
+                String result=JSONObject.quote(error);
+                main.post(()->{if(web!=null)web.evaluateJavascript("window.moveFinished("+result+")",null);});
+            });
         }
         @JavascriptInterface public void deleteFiles(String items){
             work(()->{

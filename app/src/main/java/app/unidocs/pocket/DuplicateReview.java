@@ -13,12 +13,24 @@ import java.util.*;
 import org.json.*;
 
 final class DuplicateReview {
+    private static boolean queued;
+    static synchronized void schedule(Library lib){
+        if(queued)return;
+        queued=true;
+        Indexer.worker.execute(()->{
+            boolean yielded=false;
+            try{Indexer.worker.maintenance(()->new DuplicateReview(lib).updateFingerprints());}
+            catch(IndexWorker.YieldToUser busy){yielded=true;}
+            finally{synchronized(DuplicateReview.class){queued=false;}}
+            if(yielded)schedule(lib);
+        });
+    }
     private final Library lib;
     DuplicateReview(Library lib){this.lib=lib;}
 
     private static final class Copy {
         String digest,location,inode,item;
-        long bytes,modified;
+        long bytes,modified,observedBytes;
         boolean local;
         boolean sameFile(Copy other){
             return location.equals(other.location)||(inode!=null&&inode.equals(other.inode));
@@ -52,7 +64,7 @@ final class DuplicateReview {
                 }catch(android.system.ErrnoException ignored){/* Some providers expose streams. */}
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
                 byte[] buffer=new byte[65536];int n;
-                while((n=in.read(buffer))!=-1){Indexer.checkpoint();digest.update(buffer,0,n);}
+                while((n=in.read(buffer))!=-1){Indexer.checkpoint();digest.update(buffer,0,n);copy.observedBytes+=n;}
                 copy.digest=android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP);
             }
             return copy;
@@ -61,29 +73,41 @@ final class DuplicateReview {
 
     // Size is only a prefilter. Read bytes on the indexer worker and cache verified identities.
     void updateFingerprints(){
-        List<Long> missing=new ArrayList<>(),lengths=new ArrayList<>();
-        Map<Long,Integer> sizes=new HashMap<>();
-        try(Cursor c=lib.query("SELECT d.id,d.size,d.tree,f.id FROM docs d LEFT JOIN fingerprints f ON f.id=d.id "+
-                "WHERE d.available=1 AND d.coverage<>'Queued' AND "+Library.INCLUDED)){
+        // Resolve only the unknown-length entries first. Their measured length is
+        // reusable even when the provider never supplies a size or a seekable handle.
+        List<Long> unknown=new ArrayList<>();
+        try(Cursor c=lib.query("SELECT d.id FROM docs d WHERE size<0 AND measured_size<0 AND available=1 AND coverage<>'Queued' AND "+lib.visible())){
+            while(c.moveToNext())unknown.add(c.getLong(0));
+        }
+        boolean updated=false;
+        for(long id:unknown){Indexer.checkpoint();updated|=fingerprint(id);}
+        String length="CASE WHEN size<0 THEN measured_size ELSE size END";
+        Map<Long,Integer> sizes=new HashMap<>();Map<Long,Long> missing=new LinkedHashMap<>();
+        try(Cursor c=lib.query("SELECT d.id,"+length+",f.id FROM docs d LEFT JOIN fingerprints f ON f.id=d.id "+
+                "WHERE d.available=1 AND d.coverage<>'Queued' AND "+lib.visible())){
             while(c.moveToNext()){
-                if(DeviceScan.SOURCE.equals(c.getString(2))&&!DeviceScan.active(lib.context))continue;
-                long size=c.getLong(1);
+                long size=c.getLong(1);if(size<0)continue;
                 sizes.put(size,sizes.getOrDefault(size,0)+1);
-                if(c.isNull(3)){missing.add(c.getLong(0));lengths.add(size);}
+                if(c.isNull(2))missing.put(c.getLong(0),size);
             }
         }
-        for(int i=0;i<missing.size();i++){
+        for(Map.Entry<Long,Long> candidate:missing.entrySet()){
             Indexer.checkpoint();
-            if(!sizes.containsKey(-1L)&&sizes.get(lengths.get(i))<2)continue;
-            long id=missing.get(i);
-            Copy copy;
-            try{copy=inspect(id);}
-            catch(java.util.concurrent.CancellationException stopped){throw stopped;}
-            catch(Exception inaccessible){continue;}
-            lib.db().execSQL("INSERT OR REPLACE INTO fingerprints(id,digest,location,inode) "+
-                "SELECT id,?,?,? FROM docs WHERE id=? AND available=1 AND coverage<>'Queued' AND size=? AND modified=? AND item=?",
-                new Object[]{copy.digest,copy.location,copy.inode,id,copy.bytes,copy.modified,copy.item});
+            if(sizes.get(candidate.getValue())>1)updated|=fingerprint(candidate.getKey());
         }
+        if(updated)Indexer.notifyUi("");
+    }
+    private boolean fingerprint(long id){
+        Copy copy;
+        try{copy=inspect(id);}
+        catch(java.util.concurrent.CancellationException stopped){throw stopped;}
+        catch(Exception inaccessible){return false;}
+        if(copy.bytes<0)lib.db().execSQL("UPDATE docs SET measured_size=? WHERE id=? AND item=? AND size<0 AND modified=?",
+            new Object[]{copy.observedBytes,id,copy.item,copy.modified});
+        lib.db().execSQL("INSERT OR REPLACE INTO fingerprints(id,digest,location,inode) "+
+            "SELECT id,?,?,? FROM docs WHERE id=? AND available=1 AND coverage<>'Queued' AND size=? AND modified=? AND item=?",
+            new Object[]{copy.digest,copy.location,copy.inode,id,copy.bytes,copy.modified,copy.item});
+        return true;
     }
 
     JSONArray groups()throws JSONException{return groups(-1);}

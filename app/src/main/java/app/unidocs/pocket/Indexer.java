@@ -13,10 +13,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 final class Indexer {
-    static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    static final IndexWorker worker=new IndexWorker();
     // Only copy the scan and commit its catalog entry here. OCR and source walks share worker.
     static final ExecutorService scanWrites=Executors.newSingleThreadExecutor();
-    interface Listener {void changed(String message);}
+    interface Listener {void changed(String message);default void sourceStatus(){}}
     static volatile Listener listener;
     static void notifyUi(String message){Listener current=listener;if(current!=null)current.changed(message);}
     final Library lib; final ContentResolver resolver;
@@ -70,17 +70,17 @@ final class Indexer {
         AutoIndexJob.onOcrRequested(lib);
         worker.execute(()->{
             try{
-                // A source check may already have picked up the durable queue entry.
-                boolean queued;
-                try(Cursor c=lib.query("SELECT 1 FROM docs WHERE id=? AND coverage='Queued'",Long.toString(id))){
-                    queued=c.moveToFirst();
-                }
-                if(queued)index(id);
-                notifyUi("");
-                new DuplicateReview(lib).updateFingerprints();
-            }catch(RuntimeException e){
-                notifyUi("PDF saved. Refresh the library to finish indexing.");
-            }finally{notifyUi("");}
+                worker.maintenance(()->{
+                    try(Cursor c=lib.query("SELECT 1 FROM docs WHERE id=? AND coverage='Queued'",Long.toString(id))){
+                        if(c.moveToFirst())index(id);
+                    }
+                    new DuplicateReview(lib).updateFingerprints();
+                });
+            }catch(IndexWorker.YieldToUser busy){
+                // OCR checkpoints and its persisted job survive the foreground handoff.
+                AutoIndexJob.onOcrRequested(lib);
+            }catch(RuntimeException error){notifyUi("PDF saved. Refresh the library to finish indexing.");}
+            finally{notifyUi("");}
         });
     }
 
@@ -150,7 +150,8 @@ final class Indexer {
                 else{
                     temporary=File.createTempFile("index-",".tmp",lib.context.getCacheDir());file=temporary;
                     try(InputStream in=resolver.openInputStream(Uri.parse(item));OutputStream out=new FileOutputStream(file)){
-                        copy(in,out,Extractor.MAX_FILE,null);
+                        long length=copy(in,out,Extractor.MAX_FILE,null);
+                        if(Library.num(c,"size")<0)lib.db().execSQL("UPDATE docs SET measured_size=? WHERE id=?",new Object[]{length,id});
                     }
                 }
                 if(!datesOnly&&Library.str(c,"ocr_hash")!=null&&PdfOcr.reuse(lib,id,file,name,Library.str(c,"ocr_hash")))return;
@@ -167,6 +168,7 @@ final class Indexer {
         }finally{if(temporary!=null)temporary.delete();}
     }
     static void checkpoint(){
+        worker.yieldIfNeeded();
         if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
     }
     void resume(){
@@ -197,6 +199,8 @@ final class Indexer {
         scan(tree);
         new DuplicateReview(lib).updateFingerprints();
     }
+    void publishChanges(){if(changed){changed=false;notifyUi("");}}
+    static void notifyStatus(){Listener current=listener;if(current!=null)current.sourceStatus();}
     void refresh(){
         List<Uri> trees=new ArrayList<>();
         try(Cursor c=lib.query("SELECT uri FROM sources WHERE uri<>?",DeviceScan.SOURCE)){while(c.moveToNext())trees.add(Uri.parse(c.getString(0)));}
@@ -205,8 +209,8 @@ final class Indexer {
         new DuplicateReview(lib).updateFingerprints();
     }
     void markMissing(String source,Set<Long> found){
-        try(Cursor c=lib.query("SELECT id FROM docs WHERE tree=?",source)){
-            while(c.moveToNext())if(!found.contains(c.getLong(0)))lib.db().execSQL("UPDATE docs SET available=0 WHERE id=?",new Object[]{c.getLong(0)});
+        try(Cursor c=lib.query("SELECT id FROM docs WHERE available=1 AND tree=?",source)){
+            while(c.moveToNext())if(!found.contains(c.getLong(0))){lib.db().execSQL("UPDATE docs SET available=0 WHERE id=?",new Object[]{c.getLong(0)});changed=true;}
         }
     }
     private void promoteToFolder(File physical,Uri item,String source){
@@ -214,19 +218,25 @@ final class Indexer {
         if(id>=0&&lib.idFor("item",item.toString())<0)
             lib.db().execSQL("UPDATE docs SET item=?,tree=? WHERE id=? AND tree=?",new Object[]{item.toString(),source,id,DeviceScan.SOURCE});
     }
+    boolean changed,verifyUnknown;
     long link(String item,String source,String name,Formats format,long size,long modified,String directory,String label){
         long id=lib.idFor("item",item);
         if(id<0)id=lib.insert(item,source,name,format,size,modified,null,directory,label);
         else{
             try(Cursor old=lib.document(id)){
                 old.moveToFirst();
-                if(!directory.equals(Library.str(old,"directory"))||!label.equals(Library.str(old,"directory_label")))setDirectory(id,directory,label);
-                if(modified!=0&&modified==Library.num(old,"modified")&&size==Library.num(old,"size")&&name.equals(Library.str(old,"name"))
+                if(!directory.equals(Library.str(old,"directory"))||!label.equals(Library.str(old,"directory_label"))){setDirectory(id,directory,label);changed=true;}
+                long age=System.currentTimeMillis()-Library.num(old,"verified_at");
+                boolean recentProbe=!verifyUnknown&&age>=0&&age<java.util.concurrent.TimeUnit.HOURS.toMillis(1);
+                if((modified!=0||recentProbe)&&modified==Library.num(old,"modified")&&size==Library.num(old,"size")&&name.equals(Library.str(old,"name"))
                     &&Library.num(old,"available")==1&&!"Queued".equals(Library.str(old,"coverage")))return id;
             }
-            lib.db().execSQL("UPDATE docs SET available=1,name=?,name_key=?,format=?,size=?,modified=?,coverage='Queued' WHERE id=?",new Object[]{name,Library.nameKey(name),format.name(),size,modified,id});
+            lib.db().execSQL("UPDATE docs SET available=1,name=?,name_key=?,format=?,size=?,modified=?,measured_size=-1,coverage='Queued' WHERE id=?",new Object[]{name,Library.nameKey(name),format.name(),size,modified,id});
         }
-        index(id);return id;
+        index(id);
+        if(modified==0)lib.db().execSQL("UPDATE docs SET verified_at=? WHERE id=?",new Object[]{System.currentTimeMillis(),id});
+        changed=true;
+        return id;
     }
     private void setDirectory(long id,String key,String label){
         lib.db().execSQL("UPDATE docs SET directory=?,directory_label=? WHERE id=?",new Object[]{key,label,id});
@@ -246,7 +256,7 @@ final class Indexer {
         queue.add(new Folder(root,source+"/",rootLabel));
         String status;
         try{
-            lib.db().execSQL("UPDATE sources SET status='Scanning…' WHERE uri=?",new Object[]{source});notifyUi("");
+            lib.db().execSQL("UPDATE sources SET status='Scanning…' WHERE uri=?",new Object[]{source});notifyStatus();
             String[] fields={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
             while(!queue.isEmpty()){
                 checkpoint();
@@ -271,7 +281,7 @@ final class Indexer {
                         if(physical!=null)promoteToFolder(physical,item,source);
                         long id=link(item.toString(),source,name,format,size,modified,directory,label);
                         found.add(id);
-                        if(found.size()%20==0)notifyUi("");
+                        if(found.size()%20==0)publishChanges();
                     }
                     if(c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))throw new IOException();
                 }
@@ -282,6 +292,6 @@ final class Indexer {
             status="Access lost · connect this folder again";
             lib.db().execSQL("UPDATE docs SET available=0 WHERE tree=?",new Object[]{source});
         }catch(Exception e){status="Incomplete scan · tap Refresh to retry";}
-        lib.db().execSQL("UPDATE sources SET status=? WHERE uri=?",new Object[]{status,source});notifyUi("");
+        lib.db().execSQL("UPDATE sources SET status=? WHERE uri=?",new Object[]{status,source});publishChanges();notifyStatus();
     }
 }

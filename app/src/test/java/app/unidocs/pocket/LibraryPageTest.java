@@ -12,6 +12,23 @@ import java.util.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=34) @SQLiteMode(SQLiteMode.Mode.NATIVE)
 public class LibraryPageTest {
+    @Test public void upgradesExistingNamesAndMembershipsFromVersionTen(){
+        Library lib=Library.get(RuntimeEnvironment.getApplication());
+        try(SQLiteDatabase old=SQLiteDatabase.create(null)){
+            old.execSQL("CREATE TABLE docs(id INTEGER PRIMARY KEY,name TEXT,last_opened INTEGER,created INTEGER,favorite INTEGER)");
+            old.execSQL("CREATE TABLE members(id INTEGER,folder TEXT)");
+            old.execSQL("INSERT INTO docs VALUES(1,'Invoice 10',0,0,1),(2,'Invoice 2',0,0,0)");
+            old.execSQL("INSERT INTO members VALUES(1,'Bills')");
+            lib.onUpgrade(old,10,12);
+            try(android.database.Cursor c=old.rawQuery("SELECT id FROM docs ORDER BY name_key",null)){
+                assertTrue(c.moveToFirst());assertEquals(2,c.getInt(0));
+            }
+            try(android.database.Cursor c=old.rawQuery("SELECT favorite,folder,measured_size FROM docs JOIN members USING(id)",null)){
+                assertTrue(c.moveToFirst());assertEquals(1,c.getInt(0));assertEquals("Bills",c.getString(1));assertEquals(-1,c.getInt(2));
+            }
+        }
+    }
+
     @Test public void pagesAndSearchAt500And2000()throws Exception{
         Library lib=Library.get(RuntimeEnvironment.getApplication());
         lib.db().execSQL("DELETE FROM docs");
@@ -57,6 +74,12 @@ public class LibraryPageTest {
                 }
                 Arrays.sort(times);
                 System.out.println("POCKET_PERF documents="+n+" view="+view+" medianMs="+times[3]);
+            }
+            if(n==2000){
+                lib.move(all,"","Archive",true);
+                assertEquals(n,lib.folderCounts().getJSONObject("folders").getInt("Archive"));
+                JSONObject archive=pages.get(new JSONObject().put("page","Folder").put("value","Archive").put("offset",1984),false);
+                assertEquals(16,archive.getJSONArray("docs").length());
             }
         }
     }
