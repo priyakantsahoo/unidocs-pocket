@@ -153,3 +153,5 @@ button:disabled{opacity:.45;cursor:default}
 .linked-copies h2{font-size:16px}
 .linked-copy{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
 .linked-copy>svg{width:16px;flex:none}
+
+.page-nav{display:flex;align-items:center;justify-content:center;gap:12px;padding:16px 0;font-size:.85rem}

@@ -29,11 +29,32 @@ const formats = {
   Excel:['Excel','#e1e8d7','#426335','sheet'], PowerPoint:['PPT','#f0e5cd','#815b22','slides'],
   Markdown:['Markdown','#e7e0ef','#644d77','text'], HTML:['HTML','#d9e7e5','#366662','code']
 };
-let model=JSON.parse(Pocket.state());
+let model={docs:[],folders:[],labels:[],sources:[]}, settingsDirty=true;
+let pageData={docs:[],total:0,offset:0};
+const pageSize=32;
+const dateFormatter=new Intl.DateTimeFormat(undefined,{day:'2-digit',month:'short',year:'numeric'});
+let searchTimer, searchToken=0;
+function requestForRoute(){
+  const filter=route.page==='Selection'?route.filter:route;
+  return JSON.stringify({page:filter.page,value:filter.value,type:filter.type,query:filter.query,offset:route.offset||0});
+}
+function acceptPage(data){
+  pageData=data;route.offset=data.offset;model.docs=data.docs;
+}
+function pager(){
+  if(pageData.total<=pageSize)return '';
+  const position=pageData.offset;
+  return '<div class="page-nav">'+(position?button('pageStep','Previous',-1,'btn alt'):'')+
+    '<span>'+(position+1)+'–'+Math.min(position+pageSize,pageData.total)+' of '+pageData.total+'</span>'+
+    (position+pageSize<pageData.total?button('pageStep','Next',1,'btn alt'):'')+'</div>';
+}
+function readDocs(ids){return JSON.parse(Pocket.records(JSON.stringify(ids)));}
+function ensureSettings(){if(settingsDirty){Object.assign(model,JSON.parse(Pocket.settings()));settingsDirty=false;}}
+
 const screen=document.querySelector('#screen'), nav=document.querySelector('nav'), sheet=document.querySelector('#sheet'), sheetBody=document.querySelector('#sheet-body');
 let route={page:'Welcome'}, trail=[], timer;
 const docs=()=>model.docs;
-const doc=id=>model.docs.find(d=>d.id===Number(id));
+const doc=id=>model.docs.find(d=>d.id===Number(id))||readDocs([Number(id)])[0];
 const countLabel=(n,singular)=>n+' '+singular+(n===1?'':'s');
 const tone=t=>'style="--tone:'+formats[t][1]+';--fg:'+formats[t][2]+'"';
 const act=(action,value='')=>'data-action="'+action+'" data-value="'+esc(value)+'"';
@@ -63,7 +84,7 @@ function recognitionAction(d){
 function fileDate(timestamp){
   const day=new Date(timestamp);
   if(!(timestamp>0)||!Number.isFinite(day.getTime()))return '';
-  return day.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
+  return dateFormatter.format(day);
 }
 const sortFields={
   activity:{label:'New, then last opened',initial:'desc'},
@@ -72,37 +93,10 @@ const sortFields={
   size:{label:'Size',asc:'Smallest first',desc:'Largest first',initial:'desc'},
   type:{label:'Type',asc:'A to Z',desc:'Z to A',initial:'asc'}
 };
-const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 function sortPreference(){
   const [key,direction]=(model.sort||'activity-desc').split('-');
   if(!Object.prototype.hasOwnProperty.call(sortFields,key)||!['asc','desc'].includes(direction))return {key:'activity',direction:'desc'};
   return {key,direction};
-}
-function compareDates(a,b,direction){
-  const knownA=a>0,knownB=b>0;
-  if(knownA!==knownB)return knownA?-1:1;
-  return knownA?direction*(a-b):0;
-}
-function sortedDocuments(documents){
-  const {key,direction}=sortPreference();
-  const factor=direction==='asc'?1:-1;
-  return documents.slice().sort((a,b)=>{
-    let difference;
-    if(key==='activity'){
-      if(Boolean(a.lastOpened)!==Boolean(b.lastOpened))return a.lastOpened?1:-1;
-      return (b.lastOpened||0)-(a.lastOpened||0)||compareDates(a.creationDate,b.creationDate,-1)||collator.compare(a.name,b.name)||a.id-b.id;
-    }
-    if(key==='size'){
-      const unknownA=a.bytes==null||a.bytes<0,unknownB=b.bytes==null||b.bytes<0;
-      if(unknownA!==unknownB)return unknownA?1:-1;
-      difference=unknownA?0:a.bytes-b.bytes;
-    }else if(key==='date'){
-      return compareDates(a.documentDate,b.documentDate,factor)||collator.compare(a.name,b.name)||a.id-b.id;
-    }else{
-      difference=collator.compare(a[key],b[key]);
-    }
-    return factor*difference||collator.compare(a.name,b.name)||a.id-b.id;
-  });
 }
 function sortControl(){
   const {key,direction}=sortPreference();
@@ -127,12 +121,12 @@ function sortSheet(){
   form.onsubmit=e=>{
     e.preventDefault();
     model.sort=form.elements.field.value+'-'+(order.value||'desc');
-    Pocket.saveSort(model.sort);close();render();screen.scrollTop=0;
+    Pocket.saveSort(model.sort);route.offset=0;close();render();screen.scrollTop=0;
   };
 }
 function rows(items,query='',limit=items.length){
   if(!items.length)return '<p class="empty">'+(query?'No matching documents. Try another word or file type.':'No documents here yet.')+'</p>';
-  const sorted=sortedDocuments(items);
+  const sorted=items;
   let content;
   if(sortPreference().key==='activity'){
     const boundary=sorted.findIndex(d=>d.lastOpened>0);
@@ -165,18 +159,36 @@ function home(){
     subhead('All Documents','all','','See all')+(docs().length?rows(docs(),'',6):'<div class="empty"><h2>Add your first documents</h2><p>Scan this phone, connect a folder, or import selected documents into Pocket.</p>'+button('add','Add documents')+'</div>');
 }
 function folders(){
+  const counts=JSON.parse(Pocket.counts());
   return '<p class="eyebrow">Your collections</p>'+title('Folders','Group documents across device locations.',iconButton('newFolder','plus','Create a folder','','add'))+
-    '<button class="unfiled-row" '+act('unfiled')+'>'+icon('folders')+'<span>Unfiled documents</span><strong>'+docs().filter(d=>!d.folders.length).length+'</strong>'+icon('arrow')+'</button><div class="stack">'+model.folders.map(f=>'<button class="folder-line" '+act('folder',f)+'><span class="folder-icon">'+icon('folders')+'</span><span class="file-info"><strong>'+esc(f)+'</strong><span class="sub">'+countLabel(docs().filter(d=>d.folders.includes(f)).length,'document')+'</span></span>'+icon('arrow')+'</button>').join('')+'</div>'+subhead('Categories')+'<div class="chips">'+model.labels.map(label=>button('category',label+' · '+docs().filter(d=>d.label===label||d.group===label).length,label,'chip')).join('')+'</div>';
+    '<button class="unfiled-row" '+act('unfiled')+'>'+icon('folders')+'<span>Unfiled documents</span><strong>'+counts.unfiled+'</strong>'+icon('arrow')+'</button><div class="stack">'+model.folders.map(f=>'<button class="folder-line" '+act('folder',f)+'><span class="folder-icon">'+icon('folders')+'</span><span class="file-info"><strong>'+esc(f)+'</strong><span class="sub">'+countLabel((counts.folders[f]||0),'document')+'</span></span>'+icon('arrow')+'</button>').join('')+'</div>'+subhead('Categories')+'<div class="chips">'+model.labels.map(label=>button('category',label+' · '+(counts.labels[label]||0),label,'chip')).join('')+'</div>';
 }
 function searchResults(){
-  const q=(route.query||'').trim().toLowerCase(), type=route.type||'All';
-  const indexed=q?new Map(JSON.parse(Pocket.search(q)).map(hit=>[hit.id,hit.snippet])):new Map();
-  const matches=docs().filter(d=>(type==='All'||d.type===type)&&(!q||indexed.has(d.id)||[d.name,d.label,...d.folders].some(value=>value.toLowerCase().includes(q))))
-    .map(d=>({...d,snippet:indexed.get(d.id)}));
-  document.querySelector('#results').innerHTML=subhead(q||type!=='All'?countLabel(matches.length,'result'):'All documents')+rows(matches,q);
+  clearTimeout(searchTimer);
+  const token=++searchToken;
+  const box=document.querySelector('#results');
+  const q=(route.query||'').trim();
+  if(!q&&(!route.type||route.type==='All')){
+    model.docs=[];box.innerHTML='<p class="fine">Enter a word or choose a file type.</p>';return;
+  }
+  box.innerHTML='<p class="fine" role="status">Searching…</p>';
+  searchTimer=setTimeout(()=>Pocket.searchPage(requestForRoute(),token),120);
 }
+window.searchComplete=(token,data)=>{
+  if(route.page!=='Search'||token!==searchToken)return;
+  const box=document.querySelector('#results');
+  if(data.error){box.textContent=data.error;return;}
+  acceptPage(data);
+  box.innerHTML=subhead(countLabel(data.total,'result'))+rows(data.docs,route.query)+pager();
+};
 function render(){
   const p=route.page;
+  clearTimeout(searchTimer);searchToken++;
+  if(p!=='Welcome'){
+    ensureSettings();
+    if(p==='Detail')model.docs=readDocs([route.id]);
+    else if(!['Folders','Search','Types'].includes(p))acceptPage(JSON.parse(Pocket.page(requestForRoute(),false)));
+  }
   document.querySelector('#phone').classList.toggle('first-run',p==='Welcome');
   const hour=new Date().getHours();
   const greeting=hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
@@ -184,7 +196,7 @@ function render(){
   const inbox=document.querySelector('#header-inbox');
   inbox.hidden=p!=='Library';
   if(p==='Library'){
-    const pending=docs().filter(d=>d.available&&!d.reviewed).length;
+    const pending=pageData.pending;
     inbox.setAttribute('aria-label','Smart Inbox · '+pending);
     inbox.innerHTML=icon('inbox')+(pending?'<span class="inbox-count" aria-hidden="true">'+(pending>99?'99+':pending)+'</span>':'');
   }
@@ -194,15 +206,15 @@ function render(){
   nav.innerHTML=['Library','Favorites','Folders','Search'].map(n=>'<button '+act('tab',n)+(top===n?' aria-current="page"':'')+'><span>'+icon(n.toLowerCase())+'</span>'+n+'</button>').join('');
   if(p==='Welcome')screen.innerHTML=welcome();
   else if(p==='Library')screen.innerHTML=home();
-  else if(p==='Smart Inbox')screen.innerHTML=smartInbox();
+  else if(p==='Smart Inbox')screen.innerHTML=smartInbox()+pager();
   else if(p==='Favorites'){
     const favorites=docs().filter(d=>d.favorite);
-    screen.innerHTML=title('Favorites',countLabel(favorites.length,'document'))+
-      (favorites.length?rows(favorites):'<p class="empty">Tap the star beside a document to keep it here.</p>');
+    screen.innerHTML=title('Favorites',countLabel(pageData.total,'document'))+
+      (favorites.length?rows(favorites)+pager():'<p class="empty">Tap the star beside a document to keep it here.</p>');
   } else if(p==='Folders')screen.innerHTML=folders();
   else if(p==='Search'){
     screen.innerHTML='<p class="eyebrow">Local index</p>'+title('Search','Find words in filenames, labels and document text.')+'<label class="searchbox">'+icon('search')+'<input type="search" id="query" aria-label="Search documents" placeholder="Search words inside documents" value="'+esc(route.query||'')+'"></label><div class="chips">'+['All',...Object.keys(formats)].map(t=>button('filter',t,t,'chip '+((route.type||'All')===t?'on':''))).join('')+'</div><div id="results"></div>';
-    document.querySelector('#query').oninput=e=>{route.query=e.target.value;searchResults();};searchResults();
+    document.querySelector('#query').oninput=e=>{route.query=e.target.value;route.offset=0;searchResults();};searchResults();
   } else if(p==='Detail'){
     const d=doc(route.id);
     if(!d){tab('Library');return;}
@@ -216,8 +228,8 @@ function render(){
     if(p==='Label'){label=route.value;list=list.filter(d=>d.label===label||d.group===label);}
     if(p==='Type'){label=route.value;list=list.filter(d=>d.type===label);}
     if(p==='Unfiled')list=list.filter(d=>!d.folders.length);
-    screen.innerHTML=back()+title(label,countLabel(list.length,'document'),p==='Folder'?iconButton('manage','more','Manage folder',label):'')+
-      (p==='Unfiled'?'<p class="fine">Use a document’s action menu to file it in a folder.</p>':'')+rows(list);
+    screen.innerHTML=back()+title(label,countLabel(pageData.total,'document'),p==='Folder'?iconButton('manage','more','Manage folder',label):'')+
+      (p==='Unfiled'?'<p class="fine">Use a document’s action menu to file it in a folder.</p>':'')+rows(list)+pager();
   }
 }
 function go(page,props={}){trail.push(route);route={page,...props};render();screen.scrollTop=0;screen.focus();}
@@ -243,12 +255,23 @@ function deviceInfo(){
   modal('Scan my device','<p class="fine">Pocket can find PDFs, Office files, Markdown and HTML in shared storage, including Downloads and accessible media folders.</p><p class="callout">Android calls this permission “All files access”. It grants read and write access to shared storage. Pocket’s scanner only reads files and keeps its search index on this phone.</p><p class="fine">You can stop scanning and remove its index in Device sources.</p>'+button('enableDevice',model.deviceGranted?'Start scanning':'Continue to Settings','','btn full'));
 }
 function sources(){
+  ensureSettings();
   modal('Device sources','<p class="fine">Pocket database · '+esc(model.databaseSize||'')+'</p><p class="fine">Pocket checks connected sources automatically in the background and when you return. Android may delay background checks to save battery.</p><div class="stack">'+model.sources.map(s=>'<div class="option">'+icon('folders')+'<span><strong>'+esc(s.name)+'</strong><span class="sub">'+esc(s.status)+'</span></span></div>').join('')+option('exclusions','folders','Ignored folders','Manage folder exclusions')+deviceOption()+(model.deviceActive?option('stopAsk','close','Stop device scanning','Remove device-scan entries and their search index'):'')+(model.deviceGranted?button('systemAccess','Android permission settings','','link'):'')+option('tree','folders','Connect a folder','Choose a folder on this phone')+option('refresh','library','Refresh library','Scan connected folders for new or changed files')+'</div>');
 }
-function reloadModel(){model=JSON.parse(Pocket.state());}
+function updateDocument(id){
+  const updated=readDocs([Number(id)])[0];
+  const index=model.docs.findIndex(d=>d.id===Number(id));
+  if(!updated||index<0||!['All documents','Type','Favorites','Library'].includes(route.page)){render();return;}
+  const previous=model.docs[index];
+  model.docs[index]=updated;
+  const row=screen.querySelector('[data-document="'+updated.id+'"]');
+  if(row)row.outerHTML=documentRow(updated,'',sortPreference().key==='activity'&&!updated.lastOpened?updated.creationDate:updated.documentDate);
+  if(route.page==='Library'&&previous.reviewed!==updated.reviewed)render();
+}
+function reloadModel(){settingsDirty=true;}
 window.refreshPocket=()=>{
+  if(route.page==='Welcome'){settingsDirty=true;return;}
   reloadModel();
-  if(route.page==='Welcome')return;
   if(route.page==='Search'){searchResults();return;}
   render();
   if(sheet.open && document.querySelector('#sheet-title').textContent==='Device sources')sources();
@@ -269,19 +292,26 @@ const actions={
     if(!d)return;
     const saved=Pocket.setFavorite(d.id,!d.favorite);
     const starred=!d.favorite;
-    close();reloadModel();
-    if(route.page==='Search')searchResults();else render();
+    close();
+    if(saved){
+      d.favorite=starred;
+      if(route.page==='Favorites')render();
+      else for(const star of document.querySelectorAll('[data-action="favorite"][data-value="'+d.id+'"]')){
+        star.setAttribute('aria-pressed',String(starred));
+        star.title=starred?'Remove from favorites':'Add to favorites';
+      }
+    }else render();
     toast(saved?(starred?'Added to favorites':'Removed from favorites'):'Document is no longer in the library');
   },
-  detail:id=>{close();go('Detail',{id});}, filter:t=>{route.type=t;render();},file:organize,newFolder:()=>nameForm(),
+  detail:id=>{close();go('Detail',{id});}, filter:t=>{route.offset=0;route.type=t;render();},file:organize,newFolder:()=>nameForm(),
   newDuring:id=>{pendingFolders=[...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value);nameForm('',id);},
-  saveMembership:id=>{Pocket.file(Number(id),JSON.stringify([...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value)));reloadModel();close();render();toast('Folders updated');},
+  saveMembership:id=>{Pocket.file(Number(id),JSON.stringify([...sheet.querySelectorAll('[name=membership]:checked')].map(n=>n.value)));close();updateDocument(id);toast('Folders updated');},
   manage:f=>modal(f,'<div class="stack">'+button('rename','Rename folder',f,'btn alt')+button('removeAsk','Remove folder',f,'btn alt')+'</div>'),
   rename:f=>nameForm(f),removeAsk:f=>modal('Remove '+f+'?','<p class="fine">Documents stay in your library. Those without another folder will appear in Unfiled.</p>'+button('removeFolder','Remove folder',f,'btn full')),
   removeFolder:f=>{Pocket.folder('remove',f,'');reloadModel();close();tab('Folders');toast('Folder removed');},
   category:value=>go('Label',{value}),
   label:id=>modal('Document classification','<p class="fine">Your choice is kept when the file is indexed again.</p><div class="stack">'+[...model.labels,'Unclassified'].map(label=>button('setLabel',label,Number(id)+'|'+label,'btn alt')).join('')+'</div>'),
-  setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);reloadModel();close();render();},
+  setLabel:selection=>{const [id,label]=selection.split('|');Pocket.label(Number(id),label==='Unclassified'?'':label);close();updateDocument(id);},
   menu:id=>modal(doc(id).name,documentActions(id)+'<div class="stack">'+(copyGroup(id)?option('chooseCopy','folders','Manage identical copies','Choose a copy to keep',id):'')+option('detail','library','Document details','Location, folders and classification',id)+option('selectOne','folders','Select documents','Move or delete several files',id)+(!doc(id).reviewed?button('reviewOne','Mark reviewed',id,'btn alt'):'')+(doc(id).directory?button('ignoreAsk','Ignore this folder',id,'btn alt'):'')+option('export','save','Save a copy to…','Choose a device location',id)+'</div>'),
   open:id=>{close();Pocket.document('open',Number(id));},share:id=>{close();Pocket.document('share',Number(id));},
   export:id=>{close();Pocket.document('export',Number(id));},
@@ -302,24 +332,25 @@ window.showPocketWelcome=()=>{
 };
 function startSelection(first){
   close();
-  const ids=route.page==='Library'?docs().map(d=>d.id):Array.from(screen.querySelectorAll('[data-document]'),row=>Number(row.dataset.document));
-  go('Selection',{ids,reviewing:route.page==='Smart Inbox',chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
+  const filter={...route,page:route.page==='Library'?'All documents':route.page};
+  go('Selection',{filter,offset:route.offset||0,reviewing:route.page==='Smart Inbox',chosen:new Set(first?[Number(first)]:[]),sourceFolder:route.page==='Folder'?route.value:''});
   const selected=screen.querySelector('input[data-select-id]:checked');
   if(selected)selected.closest('label').scrollIntoView({block:'nearest'});
 }
 function renderSelection(){
-  const candidates=new Set(route.ids);
-  const list=sortedDocuments(docs().filter(d=>candidates.has(d.id)));
-  const present=new Set(list.map(d=>d.id));
-  for(const id of route.chosen)if(!present.has(id))route.chosen.delete(id);
+  const list=docs();
   const count=route.chosen.size;
   screen.innerHTML=back()+title('Select documents',count+' selected')+
-    '<div class="list-tools">'+button('selectAll',count===list.length?'Clear selection':'Select all','','link')+'</div>'+
-    list.map(d=>'<label class="row selectable"><input type="checkbox" data-select-id="'+d.id+'" '+(route.chosen.has(d.id)?'checked':'')+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(d.source)+'</span></span></label>').join('');
+    '<div class="list-tools">'+button('selectAll',count===pageData.total?'Clear selection':'Select all','','link')+'</div>'+
+    list.map(d=>'<label class="row selectable"><input type="checkbox" data-select-id="'+d.id+'" '+(route.chosen.has(d.id)?'checked':'')+'>'+badge(d)+'<span class="file-info"><span class="name">'+esc(d.name)+'</span><span class="sub">'+esc(d.source)+'</span></span></label>').join('')+pager();
   nav.innerHTML='<div class="bulk-bar"><button class="btn alt" '+act('moveSelected')+(count?'':' disabled')+'>Move to folder</button><button class="btn '+(route.reviewing?'alt':'danger')+'" '+act(route.reviewing?'reviewSelected':'deleteSelected')+(count?'':' disabled')+'>'+(route.reviewing?'Mark reviewed':'Delete')+'</button></div>';
   document.querySelector('#sources').hidden=true;
 }
-function selectedDocs(){return docs().filter(d=>route.chosen.has(d.id));}
+function selectedDocs(){
+  const ids=[...route.chosen],files=[];
+  for(let i=0;i<ids.length;i+=128)files.push(...readDocs(ids.slice(i,i+128)));
+  return files;
+}
 function chooseDestination(){
   const source=route.sourceFolder;
   const destinations=model.folders.filter(f=>f!==source);
@@ -362,7 +393,12 @@ window.bulkDeleted=report=>{
 };
 Object.assign(actions,{
   sort:sortSheet,selectOne:startSelection,
-  selectAll:()=>{const ids=new Set(route.ids);const valid=docs().filter(d=>ids.has(d.id));route.chosen=route.chosen.size===valid.length?new Set():new Set(valid.map(d=>d.id));render();},
+  pageStep:step=>{route.offset=Math.max(0,(route.offset||0)+Number(step)*pageSize);render();screen.scrollTop=0;},
+  selectAll:()=>{
+    const ids=JSON.parse(Pocket.page(requestForRoute(),true)).ids;
+    route.chosen=ids.every(id=>route.chosen.has(id))?new Set():new Set(ids);
+    renderSelection();
+  },
   moveSelected:chooseDestination,deleteSelected:confirmDeletion
 });
 // Delegate to the list so search, category and folder results share the same gesture.

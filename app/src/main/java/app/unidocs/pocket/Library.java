@@ -18,7 +18,7 @@ final class Library extends SQLiteOpenHelper {
         if(instance==null)instance=new Library(context.getApplicationContext());
         return instance;
     }
-    private Library(Context context){super(context,"pocket.db",null,10);this.context=context;setWriteAheadLoggingEnabled(true);}
+    private Library(Context context){super(context,"pocket.db",null,11);this.context=context;setWriteAheadLoggingEnabled(true);}
     public void onConfigure(SQLiteDatabase db){db.setForeignKeyConstraintsEnabled(true);}
     public void onCreate(SQLiteDatabase db){
         db.execSQL("CREATE TABLE sources(uri TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL)");
@@ -33,6 +33,7 @@ final class Library extends SQLiteOpenHelper {
         createInboxReview(db);
         createFingerprints(db);
         createPdfOcr(db);
+        addListIndexes(db);
     }
     private void createPdfOcr(SQLiteDatabase db){
         db.execSQL("ALTER TABLE docs ADD COLUMN ocr_hash TEXT");
@@ -114,6 +115,23 @@ final class Library extends SQLiteOpenHelper {
         if(from<8 && to>=8)createFingerprints(db);
         if(from<9 && to>=9)db.execSQL("ALTER TABLE docs ADD COLUMN scan INTEGER NOT NULL DEFAULT 0");
         if(from<10 && to>=10)createPdfOcr(db);
+        if(from<11 && to>=11)addListIndexes(db);
+    }
+    private static final ThreadLocal<android.icu.text.RuleBasedCollator> NAMES=ThreadLocal.withInitial(()->{
+        android.icu.text.RuleBasedCollator collator=(android.icu.text.RuleBasedCollator)android.icu.text.Collator.getInstance();
+        collator.setNumericCollation(true);
+        collator.setStrength(android.icu.text.Collator.PRIMARY);
+        return collator;
+    });
+    static byte[] nameKey(String name){return NAMES.get().getCollationKey(name).toByteArray();}
+    private void addListIndexes(SQLiteDatabase db){
+        db.execSQL("ALTER TABLE docs ADD COLUMN name_key BLOB");
+        try(Cursor c=db.rawQuery("SELECT id,name FROM docs",null)){
+            while(c.moveToNext())db.execSQL("UPDATE docs SET name_key=? WHERE id=?",new Object[]{nameKey(c.getString(1)),c.getLong(0)});
+        }
+        db.execSQL("CREATE INDEX document_activity ON docs((last_opened>0),last_opened DESC,created DESC,name_key,id)");
+        db.execSQL("CREATE INDEX document_name ON docs(name_key,id)");
+        db.execSQL("CREATE INDEX folder_documents ON members(folder,id)");
     }
     boolean setFavorite(long id,boolean favorite){
         ContentValues values=new ContentValues();
@@ -142,7 +160,7 @@ final class Library extends SQLiteOpenHelper {
     }
     long insert(String item,String tree,String name,Formats format,long size,long modified,String hash,String directory,String directoryLabel){
         ContentValues v=new ContentValues();
-        v.put("item",item);v.put("tree",tree);v.put("name",name);v.put("format",format.name());v.put("size",size);
+        v.put("name_key",nameKey(name));v.put("item",item);v.put("tree",tree);v.put("name",name);v.put("format",format.name());v.put("size",size);
         v.put("directory",directory);v.put("directory_label",directoryLabel);
         v.put("modified",modified);v.put("added",System.currentTimeMillis());v.put("hash",hash);
         SQLiteDatabase db=db();db.beginTransaction();
@@ -205,10 +223,9 @@ final class Library extends SQLiteOpenHelper {
     File inbox(){File dir=new File(context.getFilesDir(),"inbox");dir.mkdirs();return dir;}
     File file(String item){return new File(inbox(),UUID.fromString(item).toString());}
     Uri uri(Cursor c){return (str(c,"tree")==null||DeviceScan.SOURCE.equals(str(c,"tree")))?DocumentsContract.buildDocumentUri(InboxProvider.AUTH,Long.toString(num(c,"id"))):Uri.parse(str(c,"item"));}
-    JSONObject snapshot()throws JSONException{
+    JSONObject settings()throws JSONException{
         JSONObject state=new JSONObject();
         state.put("labels",Classifier.labels());
-        state.put("copyGroups",new DuplicateReview(this).groups());
         state.put("sort",context.getSharedPreferences("ui",0).getString("documentSort","activity-desc"));
         state.put("deviceSupported",DeviceScan.supported()).put("deviceActive",DeviceScan.active(context)).put("deviceGranted",DeviceScan.granted());
         state.put("folders",strings(query("SELECT name FROM folders ORDER BY name COLLATE NOCASE")));
@@ -217,16 +234,24 @@ final class Library extends SQLiteOpenHelper {
             while(c.moveToNext())ignored.put(new JSONObject().put("key",c.getString(0)).put("label",c.getString(1)));
         }
         state.put("excluded",ignored);
+        JSONArray sources=new JSONArray();
+        try(Cursor c=query("SELECT uri,name,status FROM sources ORDER BY name")){while(c.moveToNext())sources.put(new JSONObject().put("uri",c.getString(0)).put("name",c.getString(1)).put("status",c.getString(2)));}
+        File database=context.getDatabasePath(getDatabaseName());
+        long dbSize=database.length()+new File(database+"-wal").length()+new File(database+"-shm").length()+new File(database+"-journal").length();
+        state.put("databaseSize",android.text.format.Formatter.formatShortFileSize(context,dbSize));
+        return state.put("sources",sources);
+    }
+    String visible(){return INCLUDED+(DeviceScan.active(context)?"":" AND (d.tree IS NULL OR d.tree<>'"+DeviceScan.SOURCE+"')");}
+    JSONArray records(String ids)throws JSONException{
         Map<Long,JSONArray> memberships=new HashMap<>();
-        try(Cursor c=query("SELECT id,folder FROM members ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
+        try(Cursor c=query("SELECT id,folder FROM members WHERE id IN ("+ids+") ORDER BY folder")){while(c.moveToNext())memberships.computeIfAbsent(c.getLong(0),k->new JSONArray()).put(c.getString(1));}
         Map<Long,Integer> ocrProgress=new HashMap<>();
-        try(Cursor c=query("SELECT q.id,count(p.page) FROM pdf_ocr q LEFT JOIN pdf_ocr_pages p ON q.id=p.id GROUP BY q.id")){
+        try(Cursor c=query("SELECT q.id,count(p.page) FROM pdf_ocr q LEFT JOIN pdf_ocr_pages p ON q.id=p.id WHERE q.id IN ("+ids+") GROUP BY q.id")){
             while(c.moveToNext())ocrProgress.put(c.getLong(0),c.getInt(1));
         }
         JSONArray docs=new JSONArray();
-        try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree WHERE "+INCLUDED+" ORDER BY added DESC,id DESC")){
+        try(Cursor c=query("SELECT d.*,COALESCE(s.name,'Pocket inbox') AS source FROM docs d LEFT JOIN sources s ON s.uri=d.tree WHERE d.id IN ("+ids+") AND "+visible()+" ORDER BY added DESC,id DESC")){
             while(c.moveToNext()){
-                if(DeviceScan.SOURCE.equals(str(c,"tree"))&&!DeviceScan.active(context))continue;
                 long id=num(c,"id");JSONObject d=new JSONObject();
                 String label=str(c,"override")==null?str(c,"label"):str(c,"override");
                 long saved=num(c,"saved"),created=num(c,"created"),modified=num(c,"modified");
@@ -252,12 +277,27 @@ final class Library extends SQLiteOpenHelper {
                 docs.put(d);
             }
         }
-        JSONArray sources=new JSONArray();
-        try(Cursor c=query("SELECT uri,name,status FROM sources ORDER BY name")){while(c.moveToNext())sources.put(new JSONObject().put("uri",c.getString(0)).put("name",c.getString(1)).put("status",c.getString(2)));}
-        File database=context.getDatabasePath(getDatabaseName());
-        long dbSize=database.length()+new File(database+"-wal").length()+new File(database+"-shm").length()+new File(database+"-journal").length();
-        state.put("databaseSize",android.text.format.Formatter.formatShortFileSize(context,dbSize));
-        return state.put("docs",docs).put("sources",sources);
+        return docs;
+    }
+    JSONObject folderCounts()throws JSONException{
+        String visible=visible();
+        JSONObject folders=new JSONObject(),labels=new JSONObject();
+        try(Cursor c=query("SELECT m.folder,count(*) FROM members m JOIN docs d ON d.id=m.id WHERE "+visible+" GROUP BY m.folder")){
+            while(c.moveToNext())folders.put(c.getString(0),c.getInt(1));
+        }
+        try(Cursor c=query("SELECT coalesce(override,label),count(*) FROM docs d WHERE "+visible+" GROUP BY coalesce(override,label)")){
+            while(c.moveToNext()){
+                String label=c.getString(0),group=Classifier.group(label);int n=c.getInt(1);
+                labels.put(label,labels.optInt(label)+n);
+                if(!label.equals(group))labels.put(group,labels.optInt(group)+n);
+            }
+        }
+        try(Cursor c=query("SELECT count(*) FROM docs d WHERE "+visible+" AND NOT EXISTS(SELECT 1 FROM members m WHERE m.id=d.id)")){
+            c.moveToFirst();return new JSONObject().put("unfiled",c.getInt(0)).put("folders",folders).put("labels",labels);
+        }
+    }
+    JSONObject snapshot()throws JSONException{
+        return settings().put("copyGroups",new DuplicateReview(this).groups()).put("docs",records("SELECT id FROM docs"));
     }
     void fileScan(long id,String folder,boolean create){
         if(folder.trim().isEmpty()||folder.length()>60)throw new IllegalArgumentException("Use a folder name of 1 to 60 characters.");
@@ -314,12 +354,14 @@ final class Library extends SQLiteOpenHelper {
             db.setTransactionSuccessful();return true;
         }finally{db.endTransaction();}
     }
-    JSONArray search(String input)throws JSONException{
+    static String matchExpression(String input){
         Matcher tokens=Pattern.compile("[\\p{L}\\p{N}\\p{M}]+").matcher(input);
         List<String> terms=new ArrayList<>();
         while(tokens.find()&&terms.size()<24)terms.add("\""+tokens.group()+"*\"");
-        JSONArray result=new JSONArray();if(terms.isEmpty())return result;
-        String match=String.join(" ",terms);
+        return String.join(" ",terms);
+    }
+    JSONArray search(String input)throws JSONException{
+        JSONArray result=new JSONArray();String match=matchExpression(input);if(match.isEmpty())return result;
         try(Cursor c=query("SELECT docid,snippet(idx,'','',' … ',1,16) FROM idx JOIN docs d ON d.id=idx.docid WHERE idx MATCH ? AND "+INCLUDED,match)){
             while(c.moveToNext())result.put(new JSONObject().put("id",c.getLong(0)).put("snippet",c.getString(1)));
         }

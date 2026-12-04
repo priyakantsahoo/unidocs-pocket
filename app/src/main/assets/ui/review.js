@@ -9,7 +9,7 @@ function smartInbox(){
     groups.get(key).push(d);
   }
   const suggestions=pending.filter(d=>d.suggestion).length;
-  let html=back()+title('Smart Inbox',countLabel(pending.length,'document')+' to review'+(suggestions?' · '+countLabel(suggestions,'suggested label'):''))+
+  let html=back()+title('Smart Inbox',countLabel(pageData.total,'document')+' to review'+(suggestions?' · '+countLabel(suggestions,'suggested label')+' on this page':''))+
     button('exclusions','Ignored folders','','link');
   if(!pending.length)return html+'<p class="empty">You’re caught up. Newly discovered documents will appear here.</p>';
   for(const group of groups.values()){
@@ -51,7 +51,7 @@ function markReviewed(ids){
 }
 
 function copyGroup(id){
-  return (model.copyGroups||[]).find(group=>group.ids.includes(Number(id)));
+  return JSON.parse(Pocket.copies(Number(id)))[0];
 }
 function linkedCopies(d){
   const group=copyGroup(d.id);

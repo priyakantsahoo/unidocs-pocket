@@ -86,12 +86,13 @@ final class DuplicateReview {
         }
     }
 
-    JSONArray groups()throws JSONException{
+    JSONArray groups()throws JSONException{return groups(-1);}
+    JSONArray groups(long id)throws JSONException{
         Map<String,JSONArray> groups=new LinkedHashMap<>();
         Set<String> locations=new HashSet<>(),inodes=new HashSet<>();
         try(Cursor c=lib.query("SELECT f.digest,d.id,f.location,f.inode,d.tree FROM fingerprints f JOIN docs d ON d.id=f.id "+
                 "WHERE d.available=1 AND f.digest IN (SELECT digest FROM fingerprints GROUP BY digest HAVING count(*)>1) AND "+
-                Library.INCLUDED+" ORDER BY d.id")){
+                Library.INCLUDED+(id<0?"":" AND f.digest=(SELECT digest FROM fingerprints WHERE id="+id+")")+" ORDER BY d.id")){
             while(c.moveToNext()){
                 if(DeviceScan.SOURCE.equals(c.getString(4))&&!DeviceScan.active(lib.context))continue;
                 if(!locations.add(c.getString(2))||(!c.isNull(3)&&!inodes.add(c.getString(3))))continue;

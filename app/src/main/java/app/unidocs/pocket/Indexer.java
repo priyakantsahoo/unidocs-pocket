@@ -224,7 +224,7 @@ final class Indexer {
                 if(modified!=0&&modified==Library.num(old,"modified")&&size==Library.num(old,"size")&&name.equals(Library.str(old,"name"))
                     &&Library.num(old,"available")==1&&!"Queued".equals(Library.str(old,"coverage")))return id;
             }
-            lib.db().execSQL("UPDATE docs SET available=1,name=?,format=?,size=?,modified=?,coverage='Queued' WHERE id=?",new Object[]{name,format.name(),size,modified,id});
+            lib.db().execSQL("UPDATE docs SET available=1,name=?,name_key=?,format=?,size=?,modified=?,coverage='Queued' WHERE id=?",new Object[]{name,Library.nameKey(name),format.name(),size,modified,id});
         }
         index(id);return id;
     }

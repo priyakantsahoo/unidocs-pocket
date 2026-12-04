@@ -20,6 +20,8 @@ public final class MainActivity extends Activity {
     private static final int FILES=1,TREE=2,EXPORT=3,DEVICE_PERMISSION=4,SMART_SCAN=5;
     private static final String ORIGIN="https://pocket.invalid/";
     private WebView web;
+    private final java.util.concurrent.ExecutorService searches=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile int latestSearch;
     private Library lib;
     private Indexer indexer;
     private long exportId=-1;
@@ -86,6 +88,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy(){
         if(Indexer.listener==listener)Indexer.listener=null;main.removeCallbacksAndMessages(null);
         if(web!=null){web.removeJavascriptInterface("Pocket");web.destroy();web=null;}
+        searches.shutdownNow();
         super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putLong("exportId",exportId);}
@@ -251,8 +254,26 @@ public final class MainActivity extends Activity {
             if("activity-desc".equals(value)||(value!=null&&value.matches("(name|date|size|type)-(asc|desc)")))
                 getSharedPreferences("ui",0).edit().putString("documentSort",value).apply();
         }
-        @JavascriptInterface public String state(){try{return lib.snapshot().toString();}catch(Exception e){throw new IllegalStateException(e);}}
-        @JavascriptInterface public String search(String q){try{return lib.search(q).toString();}catch(Exception e){return "[]";}}
+        @JavascriptInterface public String settings()throws JSONException{return lib.settings().toString();}
+        @JavascriptInterface public String page(String request,boolean idsOnly)throws JSONException{
+            return new LibraryPage(lib).get(new JSONObject(request),idsOnly).toString();
+        }
+        @JavascriptInterface public String records(String ids)throws JSONException{
+            return lib.records(LibraryPage.idList(new JSONArray(ids))).toString();
+        }
+        @JavascriptInterface public String copies(long id)throws JSONException{return new DuplicateReview(lib).groups(id).toString();}
+        @JavascriptInterface public String counts()throws JSONException{return lib.folderCounts().toString();}
+        @JavascriptInterface public void searchPage(String request,int token){
+            latestSearch=token;
+            searches.execute(()->{
+                if(latestSearch!=token)return;
+                JSONObject result;
+                try{result=new LibraryPage(lib).get(new JSONObject(request),false);}
+                catch(Exception error){result=new JSONObject();try{result.put("error","Search could not finish. Try again.");}catch(JSONException ignored){}}
+                String json=result.toString();
+                main.post(()->{if(web!=null&&latestSearch==token)web.evaluateJavascript("window.searchComplete("+token+","+json+")",null);});
+            });
+        }
         @JavascriptInterface public void picker(boolean tree){runOnUiThread(()->{
             try{
                 Intent i=new Intent(tree?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT);
